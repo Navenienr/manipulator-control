@@ -1,0 +1,1 @@
+"""Выпуск license lease."""
