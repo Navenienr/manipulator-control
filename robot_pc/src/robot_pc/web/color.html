@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Цвет светодиода</title>
+  <style>
+    :root { color-scheme: light; }
+    body { margin: 0; font: 16px/1.4 system-ui, sans-serif; background: #f4f6f8; color: #1c2430; }
+    main { max-width: 880px; margin: 0 auto; padding: 28px 20px 48px; }
+    h1 { font-size: 1.6rem; margin: 0 0 6px; }
+    p.lead { margin: 0 0 18px; color: #526070; }
+    section { background: #fff; border: 1px solid #d9e0e8; border-radius: 12px; padding: 16px 18px; margin-bottom: 16px; }
+    h2 { font-size: 1rem; margin: 0 0 12px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e6ebf1; vertical-align: middle; }
+    th { color: #526070; font-weight: 600; width: 11rem; }
+    .tag { display: inline-block; padding: 2px 8px; border-radius: 999px; background: #e8eef5; }
+    .on { background: #d9f5e5; }
+    .off { background: #f8d9d9; }
+    #swatch { height: 72px; border-radius: 12px; border: 1px solid #c5ced8; margin-bottom: 14px; background: #000; }
+    .colors { display: flex; flex-wrap: wrap; gap: 12px; }
+    button { border: 0; border-radius: 12px; min-height: 72px; flex: 1 1 7rem; padding: 12px 16px; font: 700 1.3rem/1 system-ui, sans-serif; cursor: pointer; }
+    button:focus-visible, input:focus-visible { outline: 2px solid #2457d6; outline-offset: 2px; }
+    button.red { background: #d61f1f; color: #fff; }
+    button.green { background: #148a3c; color: #fff; }
+    button.blue { background: #2457d6; color: #fff; }
+    button.white { background: #fff; color: #1c2430; border: 1px solid #c5ced8; }
+    button.off { background: #1c2430; color: #fff; }
+    .slider { display: block; margin: 14px 0; }
+    .slider span { display: flex; justify-content: space-between; font-weight: 650; margin-bottom: 4px; }
+    input[type="range"] { width: 100%; height: 32px; margin: 0; }
+    .slider.r input { accent-color: #d61f1f; }
+    .slider.g input { accent-color: #148a3c; }
+    .slider.b input { accent-color: #2457d6; }
+    a { color: #2457d6; }
+    .back { margin: 8px 0 0; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Цвет светодиода</h1>
+    <p class="lead" id="lead">Ждём данные сервера.</p>
+    <section>
+      <h2>Связь</h2>
+      <table>
+        <tbody>
+          <tr><th>Сервер</th><td><span id="listen" class="tag">…</span></td></tr>
+          <tr><th>Объявление</th><td id="announce">…</td></tr>
+          <tr><th>Плата</th><td><span id="board" class="tag">…</span></td></tr>
+          <tr><th>IP компьютера</th><td id="server-ip">…</td></tr>
+          <tr><th>IP платы</th><td id="board-ip">…</td></tr>
+          <tr><th>Цвет</th><td id="color-text">…</td></tr>
+        </tbody>
+      </table>
+    </section>
+    <section>
+      <h2>Цвет</h2>
+      <div id="swatch"></div>
+      <div class="colors">
+        <button type="button" class="red" data-r="255" data-g="0" data-b="0">Red</button>
+        <button type="button" class="green" data-r="0" data-g="255" data-b="0">Green</button>
+        <button type="button" class="blue" data-r="0" data-g="0" data-b="255">Blue</button>
+        <button type="button" class="white" data-r="255" data-g="255" data-b="255">White</button>
+        <button type="button" class="off" data-r="0" data-g="0" data-b="0">Off</button>
+      </div>
+      <label class="slider r"><span>R <b id="r-val">0</b></span><input id="r" type="range" min="0" max="255" value="0" step="1"></label>
+      <label class="slider g"><span>G <b id="g-val">0</b></span><input id="g" type="range" min="0" max="255" value="0" step="1"></label>
+      <label class="slider b"><span>B <b id="b-val">0</b></span><input id="b" type="range" min="0" max="255" value="0" step="1"></label>
+    </section>
+    <p class="back"><a href="/">К пульту манипулятора</a></p>
+  </main>
+  <script>
+    const lead = document.querySelector("#lead");
+    const listen = document.querySelector("#listen");
+    const announce = document.querySelector("#announce");
+    const board = document.querySelector("#board");
+    const serverIp = document.querySelector("#server-ip");
+    const boardIp = document.querySelector("#board-ip");
+    const colorText = document.querySelector("#color-text");
+    const swatch = document.querySelector("#swatch");
+    const rInput = document.querySelector("#r");
+    const gInput = document.querySelector("#g");
+    const bInput = document.querySelector("#b");
+    let slidersReady = false;
+    let queued = null;
+    let busy = false;
+
+    function paint(r, g, b) {
+      document.querySelector("#r-val").textContent = String(r);
+      document.querySelector("#g-val").textContent = String(g);
+      document.querySelector("#b-val").textContent = String(b);
+      swatch.style.background = "rgb(" + r + "," + g + "," + b + ")";
+    }
+
+    function setControls(r, g, b) {
+      rInput.value = String(r);
+      gInput.value = String(g);
+      bInput.value = String(b);
+      paint(r, g, b);
+    }
+
+    function queue(r, g, b) {
+      queued = {r: r, g: g, b: b};
+      pump();
+    }
+
+    async function pump() {
+      if (busy) return;
+      busy = true;
+      try {
+        while (queued) {
+          const color = queued;
+          queued = null;
+          const response = await fetch("/color/set", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify(color),
+          });
+          if (!response.ok) lead.textContent = "Сервер не принял цвет.";
+        }
+      } catch (err) {
+        lead.textContent = "Цвет не ушёл: нет связи со страницей.";
+      } finally {
+        busy = false;
+      }
+      if (queued) pump();
+    }
+
+    function draw(data) {
+      const color = data.color || {r: 0, g: 0, b: 0};
+      if (!slidersReady) {
+        setControls(color.r, color.g, color.b);
+        slidersReady = true;
+      }
+      const announced = data.announced || [];
+      listen.textContent = data.listening ? "слушает TCP " + data.tcp_port : "не слушает";
+      listen.className = "tag " + (data.listening ? "on" : "off");
+      announce.textContent = "UDP " + data.announce_port + (announced.length ? " · " + announced.join(", ") : "");
+      board.textContent = data.board_connected ? "подключена" : "не подключена";
+      board.className = "tag " + (data.board_connected ? "on" : "off");
+      const computer = data.board_connected ? data.server_ipv4 : announced.join(", ");
+      serverIp.textContent = computer || "—";
+      boardIp.textContent = data.board_connected ? (data.board_ipv4 || "—") : "—";
+      colorText.textContent = color.r + " " + color.g + " " + color.b;
+      if (!data.listening) {
+        lead.textContent = "Сервер не открыл TCP. Страница жива, плата подключиться не сможет.";
+      } else if (data.board_connected) {
+        lead.textContent = "Плата подключена. Цвет уходит сразу.";
+      } else {
+        lead.textContent = "Платы нет. Цвет сохранится и уйдёт, когда она сама подключится.";
+      }
+    }
+
+    async function refresh() {
+      try {
+        const response = await fetch("/color/status", {cache: "no-store"});
+        if (!response.ok) throw new Error(String(response.status));
+        draw(await response.json());
+      } catch (err) {
+        lead.textContent = "Страница не достучалась до сервера на компьютере.";
+      }
+    }
+
+    for (const button of document.querySelectorAll(".colors button")) {
+      button.addEventListener("click", () => {
+        const r = Number(button.dataset.r);
+        const g = Number(button.dataset.g);
+        const b = Number(button.dataset.b);
+        setControls(r, g, b);
+        queue(r, g, b);
+      });
+    }
+
+    function onSlider() {
+      const r = Number(rInput.value);
+      const g = Number(gInput.value);
+      const b = Number(bInput.value);
+      paint(r, g, b);
+      queue(r, g, b);
+    }
+
+    rInput.addEventListener("input", onSlider);
+    gInput.addEventListener("input", onSlider);
+    bInput.addEventListener("input", onSlider);
+    refresh();
+    setInterval(refresh, 1000);
+  </script>
+</body>
+</html>

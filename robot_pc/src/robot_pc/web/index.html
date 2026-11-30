@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ПК манипулятора</title>
+  <style>
+    :root { color-scheme: light; }
+    body { margin: 0; font: 16px/1.4 system-ui, sans-serif; background: #f4f6f8; color: #1c2430; }
+    main { max-width: 880px; margin: 0 auto; padding: 28px 20px 48px; }
+    h1 { font-size: 1.4rem; margin: 0 0 6px; }
+    p.lead { margin: 0 0 24px; color: #526070; }
+    section { background: #fff; border: 1px solid #d9e0e8; border-radius: 12px; padding: 16px 18px; margin-bottom: 16px; }
+    h2 { font-size: 1rem; margin: 0 0 12px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e6ebf1; vertical-align: middle; }
+    th { color: #526070; font-weight: 600; font-size: 0.85rem; }
+    .tag { display: inline-block; min-width: 4.5rem; padding: 2px 8px; border-radius: 999px; background: #e8eef5; font-size: 0.85rem; }
+    .on { background: #d9f5e5; }
+    .off { background: #f8d9d9; }
+    button { border: 0; border-radius: 8px; padding: 8px 12px; background: #2457d6; color: #fff; font: inherit; cursor: pointer; }
+    button:disabled { background: #b7c0cc; cursor: default; }
+    .empty { color: #526070; margin: 0; }
+    .back { margin: -12px 0 18px; }
+    a { color: #2457d6; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>ПК манипулятора</h1>
+    <p class="lead" id="lead">Ждём данные сервера.</p>
+    <p class="back"><a href="/color">Цвет светодиода</a></p>
+    <section>
+      <h2>Сервер</h2>
+      <table>
+        <thead><tr><th>Интерфейс</th><th>Сеть</th><th>Состояние</th><th>IP</th></tr></thead>
+        <tbody id="server"></tbody>
+      </table>
+    </section>
+    <section>
+      <h2>Платы</h2>
+      <table>
+        <thead><tr><th>Имя</th><th>IP</th><th>Где видна</th><th>Связь</th><th></th></tr></thead>
+        <tbody id="boards"></tbody>
+      </table>
+      <p class="empty" id="boards-empty" hidden>Плат пока нет. Поиск пишет список, когда процесс связи запущен и плата шлёт маяк.</p>
+    </section>
+  </main>
+  <script>
+    const lead = document.querySelector("#lead");
+    const serverBody = document.querySelector("#server");
+    const boardsBody = document.querySelector("#boards");
+    const boardsEmpty = document.querySelector("#boards-empty");
+
+    function esc(value) {
+      return String(value ?? "—").replace(/[&<>"']/g, (ch) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;",
+      }[ch]));
+    }
+
+    function tag(text, on) {
+      return `<span class="tag ${on ? "on" : "off"}">${esc(text)}</span>`;
+    }
+
+    function row(cells) {
+      return `<tr>${cells.map((cell) => `<td>${cell}</td>`).join("")}</tr>`;
+    }
+
+    async function blink(deviceId, button) {
+      button.disabled = true;
+      const response = await fetch("/blink", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({device_id: deviceId}),
+      });
+      button.disabled = false;
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}));
+        lead.textContent = payload.detail || "Сигнал не ушёл.";
+      }
+    }
+
+    function draw(data) {
+      const hostname = data.server.hostname;
+      const search = data.discovery.running ? "поиск запущен" : "поиск не запущен";
+      const ears = (data.discovery.listening || []).map((item) => `${item.name} (${item.kind})`).join(", ");
+      lead.textContent = `${hostname}. ${search}${ears ? ". Слушаем " + ears : "."}`;
+      serverBody.innerHTML = data.server.interfaces.map((item) => row([
+        esc(item.name),
+        esc(item.kind),
+        tag(item.up ? "активен" : "нет связи", item.up),
+        esc(item.ipv4 || "—"),
+      ])).join("");
+      const boards = data.discovery.controllers || [];
+      boardsEmpty.hidden = boards.length > 0;
+      boardsBody.innerHTML = boards.map((item) => row([
+        esc(item.device_id),
+        esc(item.ipv4 || "—"),
+        `${esc(item.interface || "—")} / ${esc(item.medium || "—")}`,
+        tag(item.online ? "online" : "offline", item.online),
+        `<button data-id="${esc(item.device_id)}" ${item.online ? "" : "disabled"}>Помигать</button>`,
+      ])).join("");
+      for (const button of boardsBody.querySelectorAll("button")) {
+        button.addEventListener("click", () => blink(button.dataset.id, button));
+      }
+    }
+
+    async function refresh() {
+      const response = await fetch("/status");
+      draw(await response.json());
+    }
+
+    refresh();
+    setInterval(refresh, 1000);
+  </script>
+</body>
+</html>

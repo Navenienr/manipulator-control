@@ -20,3 +20,5 @@ class ControllerPresence:
     beacon: ControllerBeacon
     last_seen_ms: int
     online: bool
+    medium: str
+    interface: str
