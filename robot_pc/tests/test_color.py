@@ -15,14 +15,24 @@ from robot_pc.link.beacon import PORT as BEACON_PORT
 from robot_pc.link.beacon import encode_beacon
 from robot_pc.link.blink import PORT as BLINK_PORT
 from robot_pc.link.color import (
+    ALPHABET,
     ANNOUNCE_PORT,
+    HELLO_PORT,
     TCP_PORT,
     broadcast_announce,
+    code_ok,
     encode_announce,
+    encode_code,
     encode_color,
+    encode_hello,
+    encode_reset,
+    encode_want,
+    make_code,
     parse_announce,
+    parse_hello,
     parse_ifconfig,
     parse_ip_addr,
+    parse_reply,
     send_datagram,
 )
 from robot_pc.link.color_hub import ColorHub
@@ -47,9 +57,138 @@ def test_announce_roundtrip_and_rejects_the_wifi_beacon():
 def test_color_ports_do_not_reuse_the_wifi_beacon():
     assert ANNOUNCE_PORT == 37220
     assert TCP_PORT == 37221
-    assert ANNOUNCE_PORT != BEACON_PORT
-    assert TCP_PORT != BLINK_PORT
-    assert ANNOUNCE_PORT != TCP_PORT
+    assert HELLO_PORT == 37222
+    assert len({ANNOUNCE_PORT, TCP_PORT, HELLO_PORT, BEACON_PORT, BLINK_PORT}) == 5
+
+
+def test_pair_codes_use_mixed_alphabet_and_roundtrip():
+    for char in "0O1IlUVuv":
+        assert char not in ALPHABET
+    assert not code_ok("2345678V")
+    sample = make_code()
+    assert code_ok(sample)
+    assert not code_ok("0" + sample[1:])
+    assert parse_hello(encode_hello(sample, "10.0.0.8")) == (sample, "10.0.0.8")
+    assert parse_hello(b"HELLO 1 00000000 10.0.0.8") is None
+    assert parse_announce(encode_hello(sample, "10.0.0.8")) is None
+    assert parse_reply(b"READY 1 " + sample.encode()) == ("READY", sample)
+    assert encode_want(sample) == f"WANT 1 {sample}".encode()
+    assert encode_code(sample, sample) == f"CODE 1 {sample} {sample}".encode()
+    assert encode_reset(sample, sample) == f"RESET 1 {sample} {sample}".encode()
+    assert parse_reply(b"NEW 1 " + sample.encode()) == ("NEW", sample)
+
+
+def test_hello_is_listed_without_opening_tcp():
+    asyncio.run(_hello_is_listed())
+
+
+async def _hello_is_listed():
+    hub = ColorHub(tcp_port=0, announce_port=0, hello_port=0)
+    await hub.start(host="127.0.0.1", announce=False)
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.sendto(encode_hello("Ab3Kx9Qm", "10.1.2.3"), ("127.0.0.1", hub.hello_port))
+            assert await _until(
+                lambda: any(item["id"] == "Ab3Kx9Qm" for item in hub.status()["boards"]),
+            )
+        finally:
+            sock.close()
+        assert hub.status()["boards"] == [{"id": "Ab3Kx9Qm", "ipv4": "10.1.2.3", "connected": False}]
+        assert hub.status()["board_connected"] is False
+    finally:
+        await hub.stop()
+
+
+def test_wrong_code_is_denied_and_does_not_open_tcp():
+    asyncio.run(_wrong_code_is_denied())
+
+
+async def _wrong_code_is_denied():
+    from pydantic import ValidationError
+
+    from robot_pc.api.routes.color import UnlockBody
+
+    board_id = "Ab3Kx9Qm"
+    first = "Mn8pQrSt"
+    with pytest.raises(ValidationError):
+        UnlockBody(id=board_id, code="00000000")
+    with pytest.raises(ValidationError):
+        UnlockBody(id=board_id, code="2345678")
+    page = (ROOT / "robot_pc" / "src" / "robot_pc" / "web" / "color.html").read_text(encoding="utf-8")
+    assert "Код не подошёл. На экране платы новый код." in page
+
+    port = _free_port()
+    challenge = {"value": first}
+    stop = threading.Event()
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind(("127.0.0.1", port))
+    sock.settimeout(0.2)
+
+    def serve():
+        while not stop.is_set():
+            try:
+                data, addr = sock.recvfrom(256)
+            except socket.timeout:
+                continue
+            parts = data.decode("ascii").split()
+            if len(parts) < 3 or parts[2] != board_id:
+                continue
+            if parts[0] == "WANT":
+                reply = f"READY 1 {board_id}"
+            elif parts[0] == "CODE" and parts[3] == challenge["value"]:
+                reply = f"OK 1 {board_id}"
+            elif parts[0] == "RESET" and parts[3] == challenge["value"]:
+                reply = "NEW 1 pYcFRmwG"
+            elif parts[0] in ("CODE", "RESET"):
+                challenge["value"] = "Zx7cWbNm" if challenge["value"] == first else "Hk4mNsWx"
+                reply = f"DENY 1 {board_id}"
+            else:
+                continue
+            sock.sendto(reply.encode("ascii"), addr)
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    hub = ColorHub(tcp_port=0, announce_port=port, hello_port=0, board_ttl=30)
+    await hub.start(host="127.0.0.1", announce=False)
+    try:
+        hub.note_hello(board_id, "127.0.0.1")
+        assert await hub.begin_pair(board_id, "connect") == "ready"
+        hub._boards.clear()
+        assert await hub.submit_pair(board_id, "23456789") == "deny"
+        assert hub.status()["boards"] == [{"id": board_id, "ipv4": "127.0.0.1", "connected": False}]
+        hub.note_hello(board_id, "127.0.0.1")
+        _reader, writer = await asyncio.open_connection("127.0.0.1", hub.tcp_port)
+        await asyncio.sleep(0.1)
+        assert hub.status()["board_connected"] is False
+        writer.close()
+
+        assert await hub.submit_pair(board_id, "23456789") == "deny"
+        assert hub.status()["auth_result"] == "deny"
+        assert hub.status()["board_connected"] is False
+        assert hub.status()["boards"] == [{"id": board_id, "ipv4": "127.0.0.1", "connected": False}]
+        assert challenge["value"] != first
+
+        assert await hub.submit_pair(board_id, first) == "deny"
+        assert hub.status()["board_connected"] is False
+        good = challenge["value"]
+        assert await hub.submit_pair(board_id, good) == "ok"
+        _reader, writer = await asyncio.open_connection("127.0.0.1", hub.tcp_port)
+        assert await _until(lambda: hub.status()["board_connected"])
+        assert hub.status()["board_ipv4"] == "127.0.0.1"
+
+        assert await hub.begin_pair(board_id, "reset") == "ready"
+        assert hub.status()["board_connected"] is False
+        assert await hub.submit_pair(board_id, "23456789") == "deny"
+        assert [row["id"] for row in hub.status()["boards"]] == [board_id]
+        assert await hub.submit_pair(board_id, challenge["value"]) == "reset"
+        assert [row["id"] for row in hub.status()["boards"]] == ["pYcFRmwG"]
+        writer.close()
+    finally:
+        stop.set()
+        sock.close()
+        thread.join(1)
+        await hub.stop()
 
 
 def test_ifconfig_parser_uses_the_broadcast_address():
@@ -133,6 +272,12 @@ def test_firmware_waits_for_an_announcement_and_dials_out():
     assert "connect(" in main
     assert "SOCK_DGRAM" in main
     assert "ws2812" in main
+    assert "HELLO_PORT = 37222" in config
+    assert 'ID_FILE = "board_id.txt"' in config
+    assert f'CODE_ALPHABET = "{ALPHABET}"' in config
+    assert "WANT" in main and "enter code" in main and "HELLO 1" in main
+    assert "pair deny" in main and "DENY 1" in main
+    assert "id button" in main and "bootsel_down" in main and "bootsel_button" in main
 
 
 def test_color_body_rejects_bool_and_keeps_a_normal_color():

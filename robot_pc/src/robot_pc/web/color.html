@@ -20,7 +20,13 @@
     .off { background: #f8d9d9; }
     #swatch { height: 72px; border-radius: 12px; border: 1px solid #c5ced8; margin-bottom: 14px; background: #000; }
     .colors { display: flex; flex-wrap: wrap; gap: 12px; }
-    button { border: 0; border-radius: 12px; min-height: 72px; flex: 1 1 7rem; padding: 12px 16px; font: 700 1.3rem/1 system-ui, sans-serif; cursor: pointer; }
+    .colors button { border: 0; border-radius: 12px; min-height: 72px; flex: 1 1 7rem; padding: 12px 16px; font: 700 1.3rem/1 system-ui, sans-serif; cursor: pointer; }
+    .board-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+    .board-row span { font-family: ui-monospace, monospace; font-weight: 700; }
+    button.pair { border: 0; border-radius: 10px; min-height: 40px; padding: 8px 12px; font: 600 1rem/1 system-ui, sans-serif; cursor: pointer; background: #2457d6; color: #fff; }
+    button.pair.reset { background: #fff; color: #1c2430; border: 1px solid #c5ced8; }
+    .pair-line { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+    input.code { font: 700 1.3rem/1 ui-monospace, monospace; letter-spacing: 0.08em; width: 11rem; padding: 8px; }
     button:focus-visible, input:focus-visible { outline: 2px solid #2457d6; outline-offset: 2px; }
     button.red { background: #d61f1f; color: #fff; }
     button.green { background: #148a3c; color: #fff; }
@@ -55,6 +61,15 @@
       </table>
     </section>
     <section>
+      <h2>Платы</h2>
+      <div id="boards">Плат пока нет.</div>
+      <div class="pair-line">
+        <input id="pair-code" class="code" maxlength="8" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="код с экрана">
+        <button type="button" class="pair" id="pair-confirm">Подключить</button>
+      </div>
+      <p class="lead" id="pair-note"></p>
+    </section>
+    <section>
       <h2>Цвет</h2>
       <div id="swatch"></div>
       <div class="colors">
@@ -82,9 +97,104 @@
     const rInput = document.querySelector("#r");
     const gInput = document.querySelector("#g");
     const bInput = document.querySelector("#b");
+    const boardsBox = document.querySelector("#boards");
+    const pairCode = document.querySelector("#pair-code");
+    const pairConfirm = document.querySelector("#pair-confirm");
+    const pairNote = document.querySelector("#pair-note");
     let slidersReady = false;
     let queued = null;
     let busy = false;
+    let pairId = "";
+    let pairAction = "connect";
+
+    async function postJson(url, body) {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(body),
+      });
+      const data = await response.json().catch(() => ({}));
+      return {ok: response.ok, data: data};
+    }
+
+    function renderBoards(data) {
+      const boards = data.boards || [];
+      boardsBox.replaceChildren();
+      if (!boards.length) {
+        boardsBox.textContent = "Плат пока нет.";
+        return;
+      }
+      for (const item of boards) {
+        const row = document.createElement("div");
+        row.className = "board-row";
+        const label = document.createElement("span");
+        label.textContent = item.id + " · " + item.ipv4 + (item.connected ? " · TCP" : "");
+        const ask = document.createElement("button");
+        ask.type = "button";
+        ask.className = "pair";
+        ask.textContent = "Запросить код";
+        ask.addEventListener("click", () => beginPair(item.id, "connect"));
+        const reset = document.createElement("button");
+        reset.type = "button";
+        reset.className = "pair reset";
+        reset.textContent = "Сбросить номер";
+        reset.addEventListener("click", () => beginPair(item.id, "reset"));
+        row.append(label, ask, reset);
+        boardsBox.append(row);
+      }
+    }
+
+    async function beginPair(id, action) {
+      pairId = id;
+      pairAction = action;
+      pairConfirm.textContent = action === "reset" ? "Подтвердить сброс" : "Подключить";
+      pairNote.textContent = "Запрос отправлен.";
+      const result = await postJson("/color/pair", {id: id, action: action});
+      if (!result.ok || result.data.result !== "ready") {
+        pairNote.textContent = "Плата не показала код.";
+        return;
+      }
+      pairNote.textContent = "Код на экране платы. Введите его здесь.";
+      pairCode.focus();
+    }
+
+    async function submitPair() {
+      if (!pairId) {
+        pairNote.textContent = "Сначала выберите плату.";
+        return;
+      }
+      const code = pairCode.value.trim();
+      const result = await postJson("/color/unlock", {id: pairId, code: code});
+      if (!result.ok) {
+        pairNote.textContent = "Сервер не принял код.";
+        return;
+      }
+      if (result.data.result === "ok") {
+        pairNote.textContent = "Код подошёл. Плата открывает соединение.";
+        pairCode.value = "";
+        return;
+      }
+      if (result.data.result === "reset") {
+        pairNote.textContent = "Номер сброшен. В списке появится новый.";
+        pairCode.value = "";
+        pairId = "";
+        return;
+      }
+      if (result.data.result === "deny") {
+        pairNote.textContent = "Код не подошёл. На экране платы новый код.";
+        pairCode.value = "";
+        return;
+      }
+      if (result.data.result === "missing") {
+        pairNote.textContent = "Плата пропала из списка. Запросите код ещё раз.";
+        return;
+      }
+      if (result.data.result === "idle") {
+        pairNote.textContent = "Сначала запросите код.";
+        return;
+      }
+      pairNote.textContent = "Плата не ответила.";
+    }
 
     function paint(r, g, b) {
       document.querySelector("#r-val").textContent = String(r);
@@ -133,6 +243,7 @@
         setControls(color.r, color.g, color.b);
         slidersReady = true;
       }
+      renderBoards(data);
       const announced = data.announced || [];
       listen.textContent = data.listening ? "слушает TCP " + data.tcp_port : "не слушает";
       listen.className = "tag " + (data.listening ? "on" : "off");
@@ -147,8 +258,10 @@
         lead.textContent = "Сервер не открыл TCP. Страница жива, плата подключиться не сможет.";
       } else if (data.board_connected) {
         lead.textContent = "Плата подключена. Цвет уходит сразу.";
+      } else if ((data.boards || []).length) {
+        lead.textContent = "Плата в списке. Запросите код и введите его с экрана.";
       } else {
-        lead.textContent = "Платы нет. Цвет сохранится и уйдёт, когда она сама подключится.";
+        lead.textContent = "Платы нет. Когда она появится в списке, запросите код с её экрана.";
       }
     }
 
@@ -183,6 +296,7 @@
     rInput.addEventListener("input", onSlider);
     gInput.addEventListener("input", onSlider);
     bInput.addEventListener("input", onSlider);
+    pairConfirm.addEventListener("click", submitPair);
     refresh();
     setInterval(refresh, 1000);
   </script>

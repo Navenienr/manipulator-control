@@ -26,3 +26,11 @@ OLED_HEIGHT = 32
 ANNOUNCE_PORT = 37220
 ANNOUNCE_MAGIC = "COLOR"
 ANNOUNCE_VERSION = "1"
+
+# Ответ «я здесь» уходит на этот порт компьютера. Сам код с экрана туда не кладётся.
+HELLO_PORT = 37222
+ID_FILE = "board_id.txt"
+CHALLENGE_MS = 60000
+
+# Восемь знаков. Цифры и латиница обоих регистров, без похожих 0 O 1 I l.
+CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTWXYZabcdefghijkmnopqrstwxyz"

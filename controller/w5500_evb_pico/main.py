@@ -1,7 +1,7 @@
-"""Клиент цвета: DHCP, UDP-объявление компьютера, свой TCP, WS2812 и OLED.
+"""Клиент цвета: DHCP, объявление компьютера, код с экрана, свой TCP, WS2812 и OLED.
 
-Компьютер раз в секунду шлёт широковещательно «COLOR 1 <ipv4> <tcp-порт>».
-Плата сама открывает к нему TCP и читает строки «R G B».
+Компьютер шлёт «COLOR 1 <ipv4> <tcp-порт>». Плата отвечает своим номером.
+TCP открывается после второго кода, который виден только на экране.
 """
 
 import errno
@@ -26,6 +26,10 @@ except ImportError:
 
 ip_addr = "0.0.0.0"
 server_ip = ""
+server_port = 0
+board_id = ""
+challenge = ""
+challenge_at = 0
 rgb_r = 0
 rgb_g = 0
 rgb_b = 0
@@ -35,7 +39,23 @@ spi = None
 sm = None
 oled = None
 ignored = 0
-udp_waits = 0
+_button_down = False
+_button_check = 0
+_bootsel_broken = False
+
+
+def bootsel_down():
+    # Кнопка сидит на CS флеша. Свой вызов rp2 на это время гасит прерывания.
+    # Ручное чтение регистра без этого подвешивает плату, и она перестаёт отвечать на код.
+    global _bootsel_broken
+    if _bootsel_broken:
+        return 0
+    try:
+        return 1 if rp2.bootsel_button() else 0
+    except Exception as exc:
+        _bootsel_broken = True
+        print("bootsel", exc)
+        return 0
 
 
 @rp2.asm_pio(
@@ -77,12 +97,17 @@ def draw_oled():
     if oled is None:
         return
     try:
-        shown_server = server_ip if server_ip else "----"
         oled.fill(0)
-        oled.text(clip(ip_addr), 0, 0)
-        oled.text(clip(shown_server), 0, 8)
-        oled.text(clip("R%03d G%03d B%03d" % (rgb_r, rgb_g, rgb_b)), 0, 16)
-        oled.text(clip(link_state), 0, 24)
+        if challenge:
+            oled.text(clip(board_id), 0, 0)
+            oled.text(clip(challenge), 0, 8)
+            oled.text(clip("enter code"), 0, 16)
+            oled.text(clip(ip_addr), 0, 24)
+        else:
+            oled.text(clip(ip_addr), 0, 0)
+            oled.text(clip(board_id if board_id else "--------"), 0, 8)
+            oled.text(clip("R%03d G%03d B%03d" % (rgb_r, rgb_g, rgb_b)), 0, 16)
+            oled.text(clip(link_state), 0, 24)
         oled.show()
     except Exception as exc:
         print("oled", exc)
@@ -177,6 +202,48 @@ def server_ip_ok(ip):
     if first == 0 or first == 127 or first >= 224:
         return False
     return True
+
+
+def code_ok(code):
+    if len(code) != 8:
+        return False
+    for char in code:
+        if char not in config.CODE_ALPHABET:
+            return False
+    return True
+
+
+def make_code():
+    import os
+
+    alphabet = config.CODE_ALPHABET
+    limit = len(alphabet)
+    span = (256 // limit) * limit
+    chars = []
+    while len(chars) < 8:
+        value = os.urandom(1)[0]
+        if value >= span:
+            continue
+        chars.append(alphabet[value % limit])
+    return "".join(chars)
+
+
+def save_board_id(code):
+    with open(config.ID_FILE, "w") as handle:
+        handle.write(code)
+
+
+def load_board_id():
+    try:
+        with open(config.ID_FILE) as handle:
+            code = handle.read().strip()
+    except Exception:
+        code = ""
+    if code_ok(code):
+        return code
+    code = make_code()
+    save_board_id(code)
+    return code
 
 
 def parse_announce(data):
@@ -315,6 +382,7 @@ def eth_connect():
                 restarted = time.ticks_ms()
                 dhcp_started = None
                 phase = ""
+            poll_id_button()
             time.sleep_ms(300)
             continue
         if phy == 1:
@@ -339,6 +407,7 @@ def eth_connect():
             print("dhcp start")
             request_dhcp()
             dhcp_started = time.ticks_ms()
+        poll_id_button()
         time.sleep_ms(200)
     refresh_ip()
     print("dhcp", ip_addr, nic.ifconfig())
@@ -377,29 +446,164 @@ def open_udp():
     return sock
 
 
-def poll_announce(udp):
-    global udp_waits
+def poll_packet(udp):
     try:
         got = udp.recvfrom(256)
     except OSError as exc:
         if timed_out(exc):
-            udp_waits += 1
-            if udp_waits % 5 == 0:
-                print("udp wait", ip_addr)
             return None
         raise
-    if not got:
+    if not got or not got[0]:
         return None
-    data = got[0]
-    if not data:
-        return None
-    udp_waits = 0
+    return got
+
+
+def send_text(udp, dest, text):
+    try:
+        udp.sendto(text.encode("ascii"), dest)
+    except Exception as exc:
+        print("udp send", exc)
+        return False
+    return True
+
+
+def send_hello(udp):
+    if not server_ip or not board_id:
+        return
+    send_text(udp, (server_ip, config.HELLO_PORT), "HELLO 1 %s %s" % (board_id, ip_addr))
+
+
+def fresh_challenge():
+    global challenge, challenge_at, link_state
+    challenge = make_code()
+    challenge_at = time.ticks_ms()
+    link_state = "enter code"
+
+
+def show_challenge():
+    print("challenge", challenge)
+    draw_oled()
+
+
+def clear_challenge():
+    global challenge, link_state
+    challenge = ""
+    if link_state == "enter code":
+        link_state = "udp wait"
+    draw_oled()
+
+
+def poll_id_button(udp=None):
+    global _button_down, board_id, _button_check
+    now = time.ticks_ms()
+    if time.ticks_diff(now, _button_check) < 300:
+        return False
+    _button_check = now
+    pressed = bootsel_down() == 1
+    if pressed:
+        time.sleep_ms(20)
+        pressed = bootsel_down() == 1
+    if not pressed:
+        _button_down = False
+        return False
+    if _button_down:
+        return False
+    _button_down = True
+    new_id = make_code()
+    try:
+        save_board_id(new_id)
+    except Exception as exc:
+        print("id save", exc)
+        return False
+    board_id = new_id
+    clear_challenge()
+    print("board id", board_id)
+    print("id button")
+    draw_oled()
+    if udp is not None:
+        send_hello(udp)
+    return True
+
+
+def challenge_alive():
+    if not challenge:
+        return False
+    if time.ticks_diff(time.ticks_ms(), challenge_at) > config.CHALLENGE_MS:
+        clear_challenge()
+        return False
+    return True
+
+
+def remember_server(ip, port):
+    global server_ip, server_port
+    if ip != server_ip or port != server_port:
+        print("announce", ip, port)
+    server_ip = ip
+    server_port = port
+
+
+def handle_packet(udp, data, addr):
     found = parse_announce(data)
     if found:
-        print("announce", found[0], found[1])
-        return found
+        remember_server(found[0], found[1])
+        send_hello(udp)
+        challenge_alive()
+        return None
+    try:
+        parts = data.decode("ascii").strip().split()
+    except Exception:
+        note_ignore(data)
+        return None
+    if len(parts) < 3 or parts[1] != config.ANNOUNCE_VERSION or parts[2] != board_id:
+        if parts and parts[0] in ("WANT", "CODE", "RESET"):
+            return None
+        note_ignore(data)
+        return None
+    verb = parts[0]
+    if verb == "WANT" and len(parts) == 3:
+        fresh_challenge()
+        send_text(udp, addr, "READY 1 " + board_id)
+        show_challenge()
+        return None
+    if verb == "CODE" and len(parts) == 4:
+        if challenge_alive() and parts[3] == challenge and server_ip and server_port:
+            send_text(udp, addr, "OK 1 " + board_id)
+            print("pair ok", board_id)
+            clear_challenge()
+            return server_ip, server_port
+        fresh_challenge()
+        send_text(udp, addr, "DENY 1 " + board_id)
+        print("pair deny")
+        show_challenge()
+        return None
+    if verb == "RESET" and len(parts) == 4:
+        if challenge_alive() and parts[3] == challenge:
+            return "reset", addr
+        fresh_challenge()
+        send_text(udp, addr, "DENY 1 " + board_id)
+        print("pair deny")
+        show_challenge()
+        return None
     note_ignore(data)
     return None
+
+
+def apply_reset(udp, addr):
+    global board_id
+    new_id = make_code()
+    try:
+        save_board_id(new_id)
+    except Exception as exc:
+        print("id save", exc)
+        fresh_challenge()
+        send_text(udp, addr, "DENY 1 " + board_id)
+        return
+    board_id = new_id
+    clear_challenge()
+    print("board id", board_id)
+    send_text(udp, addr, "NEW 1 " + board_id)
+    send_hello(udp)
+    draw_oled()
 
 
 def apply_color_line(raw):
@@ -436,6 +640,8 @@ def tcp_session(ip, port):
         sock.settimeout(1)
         buf = b""
         while network_up():
+            if poll_id_button():
+                return True
             try:
                 chunk = sock.recv(128)
             except OSError as exc:
@@ -461,25 +667,34 @@ def tcp_session(ip, port):
 
 
 def session():
-    global server_ip, link_state
+    global server_ip, server_port, link_state
     refresh_ip()
     server_ip = ""
+    server_port = 0
     link_state = "udp wait"
     draw_oled()
     udp = open_udp()
     try:
         while network_up():
-            found = poll_announce(udp)
-            if not found:
-                continue
-            ip, port = found
-            try:
-                tcp_session(ip, port)
-            except OSError as exc:
-                print("tcp down", exc)
-            server_ip = ""
-            link_state = "udp wait"
-            draw_oled()
+            got = poll_packet(udp)
+            action = None
+            if got:
+                action = handle_packet(udp, got[0], got[1])
+            else:
+                challenge_alive()
+            if action:
+                if action[0] == "reset":
+                    apply_reset(udp, action[1])
+                else:
+                    ip, port = action
+                    try:
+                        if tcp_session(ip, port):
+                            send_hello(udp)
+                    except OSError as exc:
+                        print("tcp down", exc)
+                    link_state = "udp wait"
+                    draw_oled()
+            poll_id_button(udp)
     finally:
         close_sock(udp)
 
@@ -491,7 +706,10 @@ def main():
         uid = machine.unique_id().hex()
     except Exception:
         uid = ""
+    global board_id
     print("w5500 color", uid)
+    board_id = load_board_id()
+    print("board id", board_id)
     start_led()
     start_oled()
     set_rgb(0, 0, 0)

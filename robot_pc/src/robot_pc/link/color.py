@@ -1,11 +1,12 @@
 """Объявление сервера цвета в локальной сети.
 
-Плата слушает UDP и сама открывает TCP. Адрес платы здесь не нужен.
-Порты 37020 и 37021 заняты маяком Wi-Fi и сюда не входят.
+Плата слушает UDP и сама открывает TCP после кода с экрана.
+Адрес платы здесь не нужен. Порты 37020 и 37021 заняты маяком Wi-Fi.
 """
 
 import logging
 import re
+import secrets
 import socket
 import subprocess
 import sys
@@ -16,6 +17,9 @@ MAGIC = "COLOR"
 VERSION = "1"
 ANNOUNCE_PORT = 37220
 TCP_PORT = 37221
+HELLO_PORT = 37222
+# Тот же набор, что в прошивке: цифры и латиница обоих регистров, без похожих 0 O 1 I l U V u v.
+ALPHABET = "23456789ABCDEFGHJKLMNPQRSTWXYZabcdefghijkmnopqrstwxyz"
 
 _IPV4 = re.compile(r"^(?:\d{1,3}\.){3}\d{1,3}$")
 _warned: set[str] = set()
@@ -60,6 +64,82 @@ def parse_announce(payload: bytes) -> tuple[str, int] | None:
 
 def encode_color(r: int, g: int, b: int) -> bytes:
     return f"{r} {g} {b}\n".encode("ascii")
+
+
+def code_ok(value: str) -> bool:
+    return len(value) == 8 and all(char in ALPHABET for char in value)
+
+
+def make_code() -> str:
+    return "".join(secrets.choice(ALPHABET) for _ in range(8))
+
+
+def encode_hello(board_id: str, ipv4: str) -> bytes:
+    if not code_ok(board_id) or not valid_ipv4(ipv4):
+        raise ValueError("bad hello")
+    return f"HELLO {VERSION} {board_id} {ipv4}".encode("ascii")
+
+
+def parse_hello(payload: bytes) -> tuple[str, str] | None:
+    try:
+        parts = payload.decode("ascii").split()
+    except UnicodeDecodeError:
+        return None
+    if len(parts) != 4 or parts[0] != "HELLO" or parts[1] != VERSION:
+        return None
+    if not code_ok(parts[2]) or not valid_ipv4(parts[3]):
+        return None
+    first = int(parts[3].split(".", 1)[0])
+    if first == 0 or first == 127 or first >= 224:
+        return None
+    return parts[2], parts[3]
+
+
+def encode_want(board_id: str) -> bytes:
+    if not code_ok(board_id):
+        raise ValueError("bad board id")
+    return f"WANT {VERSION} {board_id}".encode("ascii")
+
+
+def encode_code(board_id: str, code: str) -> bytes:
+    if not code_ok(board_id) or not code_ok(code):
+        raise ValueError("bad code")
+    return f"CODE {VERSION} {board_id} {code}".encode("ascii")
+
+
+def encode_reset(board_id: str, code: str) -> bytes:
+    if not code_ok(board_id) or not code_ok(code):
+        raise ValueError("bad code")
+    return f"RESET {VERSION} {board_id} {code}".encode("ascii")
+
+
+def parse_reply(payload: bytes | None) -> tuple[str, str] | None:
+    if payload is None:
+        return None
+    try:
+        parts = payload.decode("ascii").split()
+    except UnicodeDecodeError:
+        return None
+    if len(parts) != 3 or parts[1] != VERSION or parts[0] not in ("READY", "DENY", "OK", "NEW"):
+        return None
+    if not code_ok(parts[2]):
+        return None
+    return parts[0], parts[2]
+
+
+def exchange(local_ip: str, dest_ip: str, dest_port: int, payload: bytes, timeout: float = 1.5) -> bytes | None:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.settimeout(timeout)
+        if local_ip:
+            sock.bind((local_ip, 0))
+        sock.sendto(payload, (dest_ip, dest_port))
+        data, _addr = sock.recvfrom(256)
+        return data
+    except OSError:
+        return None
+    finally:
+        sock.close()
 
 
 def parse_ifconfig(text: str) -> list[tuple[str, str]]:
