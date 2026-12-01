@@ -3,6 +3,7 @@
 import asyncio
 import logging
 
+from robot_pc.link import interfaces as net
 from robot_pc.link.interfaces import NetInterface, list_interfaces, select_media
 from robot_pc.link.listener import listen, monotonic_ms
 from robot_pc.link.registry import ControllerRegistry
@@ -24,6 +25,7 @@ async def run_discovery(registry: ControllerRegistry | None = None) -> None:
                 interfaces,
                 elapsed_ms=now_ms - started_ms,
                 found_medium=found.online_medium(now_ms),
+                ethernet=net.SEARCH_ETHERNET,
             )
             await _sync_listeners(tasks, chosen, found)
             write_state(path, listening=chosen, controllers=found.snapshot(now_ms))

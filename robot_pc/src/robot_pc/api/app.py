@@ -9,19 +9,19 @@ from robot_pc.api.routes.color import router as color_router
 from robot_pc.link.color_hub import ColorHub
 
 
-def create_app() -> FastAPI:
-    hub = ColorHub()
+def create_app(hub: ColorHub | None = None, *, announce: bool = True) -> FastAPI:
+    color = hub or ColorHub()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        await hub.start()
+        await color.start(announce=announce)
         try:
             yield
         finally:
-            await hub.stop()
+            await color.stop()
 
     app = FastAPI(title="Manipulator PC", lifespan=lifespan)
-    app.state.color = hub
+    app.state.color = color
     app.include_router(panel.router)
     app.include_router(health.router)
     app.include_router(discovery.router)

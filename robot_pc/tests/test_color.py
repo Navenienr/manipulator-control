@@ -27,6 +27,7 @@ from robot_pc.link.color import (
     encode_hello,
     encode_reset,
     encode_want,
+    exchange,
     make_code,
     parse_announce,
     parse_hello,
@@ -34,6 +35,7 @@ from robot_pc.link.color import (
     parse_ip_addr,
     parse_reply,
     send_datagram,
+    valid_ipv4,
 )
 from robot_pc.link.color_hub import ColorHub
 from robot_pc.contracts.discovery import ControllerBeacon
@@ -278,6 +280,11 @@ def test_firmware_waits_for_an_announcement_and_dials_out():
     assert "WANT" in main and "enter code" in main and "HELLO 1" in main
     assert "pair deny" in main and "DENY 1" in main
     assert "id button" in main and "bootsel_down" in main and "bootsel_button" in main
+    assert "37020" not in config and "37020" not in main
+    assert "37021" not in config and "37021" not in main
+    assert "READY 1" in main and "OK 1" in main and "NEW 1" in main
+    assert "DENY 1" in main and "CODE" in main and "RESET" in main
+    assert "CHALLENGE_MS = 60000" in config
 
 
 def test_color_body_rejects_bool_and_keeps_a_normal_color():
@@ -395,11 +402,20 @@ async def _changed_announcement_drops_the_old_session():
         await hub.stop()
 
 
+def test_color_defaults_use_the_firmware_ports():
+    hub = ColorHub()
+    assert hub.tcp_port == TCP_PORT
+    assert hub.announce_port == ANNOUNCE_PORT
+    assert hub.hello_port == HELLO_PORT
+    assert hub.announce_interval == 1
+
+
 def test_color_page_keeps_working_without_a_board():
+    hub = ColorHub(tcp_port=0, announce_port=0, hello_port=0)
     port = _free_port()
     server = uvicorn.Server(
         uvicorn.Config(
-            create_app(),
+            create_app(hub, announce=False),
             host="127.0.0.1",
             port=port,
             log_level="warning",
@@ -423,8 +439,8 @@ def test_color_page_keeps_working_without_a_board():
 
         status = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/color/status", timeout=2))
         assert status["listening"] is True
-        assert status["tcp_port"] == TCP_PORT
-        assert status["announce_port"] == ANNOUNCE_PORT
+        assert status["tcp_port"] == hub.tcp_port != 0
+        assert status["hello_port"] == hub.hello_port != 0
         assert status["board_connected"] is False
         assert status["board_ipv4"] is None
 
@@ -462,6 +478,264 @@ def test_color_page_keeps_working_without_a_board():
         assert caught.value.code == 422
         status = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/color/status", timeout=2))
         assert status["color"] == {"r": 10, "g": 20, "b": 30}
+    finally:
+        server.should_exit = True
+        thread.join(5)
+
+
+def test_color_frames_reject_a_foreign_or_unusable_address():
+    assert valid_ipv4("192.168.0.193")
+    assert not valid_ipv4("192.168.00.1")
+    assert not valid_ipv4("192.168.0.256")
+    assert not valid_ipv4("10.0.0")
+    assert parse_announce(b"COLOR 1 10.0.0.1 37221 extra") is None
+    assert parse_announce("COLOR 1 10.0.0.1 37221".encode("utf-16")) is None
+    assert parse_announce(b"COLOR 1 10.0.0.1 65535") == ("10.0.0.1", 65535)
+    assert parse_announce(b"COLOR 1 10.0.0.1 65536") is None
+    with pytest.raises(ValueError):
+        encode_announce("10.0.0.1", True)
+    with pytest.raises(ValueError):
+        encode_announce("10.0.0.1", 65536)
+    sample = "Ab3Kx9Qm"
+    assert encode_hello(sample, "127.0.0.1") == b"HELLO 1 Ab3Kx9Qm 127.0.0.1"
+    assert parse_hello(encode_hello(sample, "127.0.0.1")) is None
+    assert parse_hello(b"HELLO 1 Ab3Kx9Qm 224.0.0.1") is None
+    assert parse_hello(b"HELLO 1 Ab3Kx9Qm 0.1.2.3") is None
+    assert parse_hello(b"HELLO 2 Ab3Kx9Qm 10.1.2.3") is None
+    assert parse_hello(encode_beacon(ControllerBeacon("arm-1", "02:00:00:00:00:01", "10.1.2.3", 0))) is None
+    assert parse_reply(None) is None
+    assert parse_reply(b"NOPE 1 " + sample.encode()) is None
+    assert parse_reply(b"OK 2 " + sample.encode()) is None
+    assert parse_reply(b"DENY 1 00000000") is None
+    with pytest.raises(ValueError):
+        encode_want("00000000")
+    with pytest.raises(ValueError):
+        encode_code(sample, "short")
+    with pytest.raises(ValueError):
+        encode_reset(sample, sample + "x")
+    assert parse_ifconfig("\tinet 127.0.0.1 netmask 0xff000000 broadcast 127.255.255.255") == []
+    duplicated = "\tinet 10.0.0.8 netmask 0xffffff00 broadcast 10.0.0.255"
+    assert parse_ifconfig("\n".join([duplicated, duplicated])) == [("10.0.0.8", "10.0.0.255")]
+
+
+def test_exchange_returns_none_when_the_board_is_silent():
+    receiver = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    receiver.bind(("127.0.0.1", 0))
+    port = receiver.getsockname()[1]
+    try:
+        assert exchange("127.0.0.1", "127.0.0.1", port, encode_want("Ab3Kx9Qm"), timeout=0.1) is None
+    finally:
+        receiver.close()
+
+
+def test_failed_announce_reports_no_interface(monkeypatch):
+    monkeypatch.setattr("robot_pc.link.color.send_datagram", lambda *_args, **_kwargs: False)
+    assert broadcast_announce(37221, 37220, targets=[("10.0.0.8", "10.0.0.255")]) == []
+
+
+def test_hello_socket_ignores_a_beacon_and_a_loopback_claim():
+    asyncio.run(_hello_socket_ignores_a_beacon_and_a_loopback_claim())
+
+
+async def _hello_socket_ignores_a_beacon_and_a_loopback_claim():
+    hub = ColorHub(tcp_port=0, announce_port=0, hello_port=0)
+    await hub.start(host="127.0.0.1", announce=False)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        dest = ("127.0.0.1", hub.hello_port)
+        sock.sendto(encode_beacon(ControllerBeacon("arm-1", "02:00:00:00:00:01", "10.1.2.3", 0)), dest)
+        sock.sendto(b"HELLO 1 Ab3Kx9Qm 127.0.0.1", dest)
+        sock.sendto(b"HELLO 1 Ab3Kx9Qm 224.0.0.1", dest)
+        sock.sendto(b"HELLO 1 Ab3Kx9Qm 0.1.2.3", dest)
+        await asyncio.sleep(0.1)
+        assert hub.status()["boards"] == []
+        sock.sendto(encode_hello("Ab3Kx9Qm", "10.1.2.3"), dest)
+        assert await _until(lambda: hub.status()["boards"] == [{"id": "Ab3Kx9Qm", "ipv4": "10.1.2.3", "connected": False}])
+    finally:
+        sock.close()
+        await hub.stop()
+
+
+def test_stale_hello_drops_unless_a_pair_is_still_open():
+    asyncio.run(_stale_hello_drops_unless_a_pair_is_still_open())
+
+
+async def _stale_hello_drops_unless_a_pair_is_still_open():
+    board_id = "Ab3Kx9Qm"
+    hub = ColorHub(tcp_port=0, announce_port=0, hello_port=None, board_ttl=0.05)
+    await hub.start(host="127.0.0.1", announce=False)
+    try:
+        with pytest.raises(ValueError):
+            await hub.begin_pair(board_id, "jog")
+        assert await hub.begin_pair(board_id, "connect") == "missing"
+        with pytest.raises(ValueError):
+            await hub.submit_pair(board_id, "00000000")
+        hub.note_hello(board_id, "10.1.2.3")
+        hub.pending_id = board_id
+        hub.pending_action = "connect"
+        hub.pending_ip = "10.1.2.3"
+        hub.pending_at = time.monotonic()
+        await asyncio.sleep(0.08)
+        assert hub.status()["boards"] == [{"id": board_id, "ipv4": "10.1.2.3", "connected": False}]
+        hub.pending_at = time.monotonic() - hub.pair_hold - 1
+        assert hub.status()["boards"] == []
+        assert await hub.submit_pair(board_id, "23456789") == "missing"
+    finally:
+        await hub.stop()
+
+
+def test_stranger_tcp_is_refused_while_the_code_is_open(monkeypatch):
+    replies = {"payload": b"READY 1 Ab3Kx9Qm"}
+
+    def fake_exchange(*_args, **_kwargs):
+        return replies["payload"]
+
+    monkeypatch.setattr("robot_pc.link.color_hub.exchange", fake_exchange)
+    asyncio.run(_stranger_tcp_is_refused_while_the_code_is_open(replies))
+
+
+async def _stranger_tcp_is_refused_while_the_code_is_open(replies):
+    board_id = "Ab3Kx9Qm"
+    hub = ColorHub(tcp_port=0, announce_port=0, hello_port=None, board_ttl=30)
+    await hub.start(host="127.0.0.1", announce=False)
+    try:
+        hub.note_hello(board_id, "10.1.2.3")
+        assert await hub.begin_pair(board_id, "connect") == "ready"
+        _reader, writer = await asyncio.open_connection("127.0.0.1", hub.tcp_port)
+        await asyncio.sleep(0.1)
+        assert hub.status()["board_connected"] is False
+        writer.close()
+        replies["payload"] = f"OK 1 {board_id}".encode()
+        assert await hub.submit_pair(board_id, "23456789") == "ok"
+        assert hub.status()["board_connected"] is False
+        replies["payload"] = b"not-a-reply"
+        assert await hub.begin_pair(board_id, "connect") == "silent"
+        assert await hub.submit_pair(board_id, "23456789") == "idle"
+        replies["payload"] = f"READY 1 {board_id}".encode()
+        assert await hub.begin_pair(board_id, "connect") == "ready"
+        replies["payload"] = f"DENY 1 {board_id}".encode()
+        assert await hub.submit_pair(board_id, "23456789") == "deny"
+        assert hub.status()["pending_id"] == board_id
+        assert hub.status()["auth_result"] == "deny"
+    finally:
+        await hub.stop()
+
+
+def test_busy_color_ports_do_not_take_the_process_down():
+    asyncio.run(_busy_color_ports_do_not_take_the_process_down())
+
+
+async def _busy_color_ports_do_not_take_the_process_down():
+    tcp_holder = socket.socket()
+    tcp_holder.bind(("127.0.0.1", 0))
+    tcp_holder.listen(1)
+    udp_holder = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    udp_holder.bind(("127.0.0.1", 0))
+    try:
+        blocked = ColorHub(tcp_port=tcp_holder.getsockname()[1], hello_port=None)
+        await blocked.start(host="127.0.0.1", announce=False)
+        assert blocked.listening is False
+        await blocked.stop()
+
+        hello_port = udp_holder.getsockname()[1]
+        hub = ColorHub(tcp_port=0, hello_port=hello_port)
+        await hub.start(host="127.0.0.1", announce=False)
+        assert hub.listening is True
+        assert hub.hello_port == hello_port
+        assert hub._hello is None
+        await hub.stop()
+    finally:
+        tcp_holder.close()
+        udp_holder.close()
+
+
+def test_announce_loop_publishes_and_clears_after_a_failure(monkeypatch):
+    calls = {"n": 0, "ports": ()}
+
+    def broadcast(tcp_port, announce_port):
+        calls["n"] += 1
+        calls["ports"] = (tcp_port, announce_port)
+        if calls["n"] == 1:
+            return ["10.0.0.8"]
+        raise RuntimeError("ifconfig failed")
+
+    monkeypatch.setattr("robot_pc.link.color_hub.broadcast_announce", broadcast)
+    asyncio.run(_announce_loop_publishes_and_clears_after_a_failure(calls))
+
+
+async def _announce_loop_publishes_and_clears_after_a_failure(calls):
+    hub = ColorHub(tcp_port=0, announce_port=37220, hello_port=None, announce_interval=0.02)
+    await hub.start(host="127.0.0.1", announce=True)
+    try:
+        assert await _until(lambda: hub.status()["announced"] == ["10.0.0.8"])
+        assert await _until(lambda: calls["n"] >= 2 and hub.status()["announced"] == [])
+        assert calls["ports"] == (hub.tcp_port, 37220)
+    finally:
+        await hub.stop()
+
+
+def test_pair_routes_retry_a_silent_board_and_keep_the_browser_off_it(monkeypatch):
+    replies = iter([None, b"READY 1 Ab3Kx9Qm", b"DENY 1 Ab3Kx9Qm", b"OK 1 Ab3Kx9Qm"])
+
+    def exchange(*_args, **_kwargs):
+        return next(replies)
+
+    monkeypatch.setattr("robot_pc.link.color_hub.exchange", exchange)
+    hub = ColorHub(tcp_port=0, announce_port=9, hello_port=0)
+    port = _free_port()
+    server = uvicorn.Server(
+        uvicorn.Config(
+            create_app(hub, announce=False),
+            host="127.0.0.1",
+            port=port,
+            log_level="warning",
+            access_log=False,
+        )
+    )
+    server.install_signal_handlers = lambda: None
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    board_id = "Ab3Kx9Qm"
+
+    def post(path, payload):
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{port}{path}",
+            data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=2) as response:
+                return response.status, json.load(response)
+        except urllib.error.HTTPError as exc:
+            return exc.code, None
+
+    try:
+        assert _until_sync(lambda: server.started and hub.hello_port not in (None, 0), 5)
+        code, body = post("/color/unlock", {"id": board_id, "code": "23456789"})
+        assert code == 200 and body == {"ok": False, "result": "idle"}
+        code, body = post("/color/pair", {"id": board_id, "action": "connect"})
+        assert code == 200 and body == {"ok": False, "result": "missing"}
+        assert post("/color/pair", {"id": board_id, "action": "jog"})[0] == 422
+        assert post("/color/unlock", {"id": board_id, "code": "short"})[0] == 422
+
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.sendto(encode_hello(board_id, "10.1.2.3"), ("127.0.0.1", hub.hello_port))
+        finally:
+            sock.close()
+        assert _until_sync(
+            lambda: any(item["id"] == board_id for item in hub.status()["boards"]),
+            2,
+        )
+        code, body = post("/color/pair", {"id": board_id, "action": "connect"})
+        assert code == 200 and body == {"ok": True, "result": "ready"}
+        code, body = post("/color/unlock", {"id": board_id, "code": "23456789"})
+        assert code == 200 and body == {"ok": False, "result": "deny"}
+        code, body = post("/color/unlock", {"id": board_id, "code": "23456789"})
+        assert code == 200 and body == {"ok": True, "result": "ok"}
+        status = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/color/status", timeout=2))
+        assert status["board_connected"] is False
     finally:
         server.should_exit = True
         thread.join(5)

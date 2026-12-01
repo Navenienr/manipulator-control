@@ -118,14 +118,14 @@ def _darwin_is_active(device: str) -> bool:
     return "status: active" in result.stdout
 
 
-def _linux_interfaces() -> list[NetInterface]:
+def _linux_interfaces(root=None) -> list[NetInterface]:
     from pathlib import Path
 
-    root = Path("/sys/class/net")
-    if not root.exists():
+    sysfs = Path("/sys/class/net") if root is None else root
+    if not sysfs.exists():
         return []
     found: list[NetInterface] = []
-    for device in sorted(root.iterdir()):
+    for device in sorted(sysfs.iterdir()):
         if device.name == "lo" or not device.is_dir():
             continue
         wireless = (device / "wireless").exists()

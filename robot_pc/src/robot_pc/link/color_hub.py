@@ -32,12 +32,14 @@ class ColorHub:
         hello_port: int | None = HELLO_PORT,
         address_check_interval: float = 1.0,
         board_ttl: float = 5.0,
+        announce_interval: float = 1.0,
     ) -> None:
         self.tcp_port = tcp_port
         self.announce_port = announce_port
         self.hello_port = hello_port
         self.address_check_interval = address_check_interval
         self.board_ttl = board_ttl
+        self.announce_interval = announce_interval
         self.color = (0, 0, 0)
         self.writer: asyncio.StreamWriter | None = None
         self.board_ip: str | None = None
@@ -269,7 +271,7 @@ class ColorHub:
                     self.announce_port,
                 )
             self.announced_ips = list(found)
-            await asyncio.sleep(1)
+            await asyncio.sleep(self.announce_interval)
 
     async def _client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         peer = writer.get_extra_info("peername")
