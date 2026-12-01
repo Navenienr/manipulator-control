@@ -17,6 +17,7 @@ build/
 
 .idea/
 *.iml
+.cursor/
 
 node_modules/
 
