@@ -123,6 +123,7 @@
         <canvas id="view" width="640" height="360"></canvas>
         <button type="button" id="view-reset" class="quiet">Как сначала</button>
         <p class="readout" id="readout"></p>
+        <p class="lead">Левая кнопка крутит вид, правая сдвигает его.</p>
       </section>
     </div>
     <div class="bar">
@@ -692,23 +693,50 @@
     document.querySelector("#tab-edit").addEventListener("click", () => showTab("edit"));
     document.querySelector("#tab-view").addEventListener("click", () => showTab("view"));
     pairConfirm.addEventListener("click", submitPair);
+    function repaint() {
+      if (lastPose) paint(lastPose);
+    }
+
     document.querySelector("#view-reset").addEventListener("click", () => {
       view.azimuth = 40 * Math.PI / 180;
       view.elevation = 28 * Math.PI / 180;
+      aim[0] = 0;
+      aim[1] = 0;
+      aim[2] = 150;
       view.ready = false;
       if (previewing && draft) showDraft();
-      else if (lastPose) paint(lastPose);
+      else repaint();
     });
+    canvas.addEventListener("contextmenu", (event) => event.preventDefault());
     canvas.addEventListener("pointerdown", (event) => {
-      drag = {x: event.clientX, y: event.clientY, azimuth: view.azimuth, elevation: view.elevation};
+      const cam = camera();
+      drag = {
+        x: event.clientX,
+        y: event.clientY,
+        azimuth: view.azimuth,
+        elevation: view.elevation,
+        aim: aim.slice(),
+        right: cam.right.slice(),
+        up: cam.up.slice(),
+        pan: event.button === 2 || event.button === 1 || event.shiftKey,
+      };
       canvas.setPointerCapture(event.pointerId);
     });
     canvas.addEventListener("pointermove", (event) => {
       if (!drag) return;
-      view.azimuth = drag.azimuth - (event.clientX - drag.x) * 0.008;
-      const elevation = drag.elevation + (drag.y - event.clientY) * 0.008;
-      view.elevation = Math.min(80 * Math.PI / 180, Math.max(8 * Math.PI / 180, elevation));
-      if (lastPose) paint(lastPose);
+      const dx = event.clientX - drag.x;
+      const dy = event.clientY - drag.y;
+      if (drag.pan) {
+        const scale = view.distance / 450;
+        aim[0] = drag.aim[0] - dx * scale * drag.right[0] + dy * scale * drag.up[0];
+        aim[1] = drag.aim[1] - dx * scale * drag.right[1] + dy * scale * drag.up[1];
+        aim[2] = drag.aim[2] - dx * scale * drag.right[2] + dy * scale * drag.up[2];
+      } else {
+        view.azimuth = drag.azimuth - dx * 0.008;
+        const elevation = drag.elevation + (drag.y - event.clientY) * 0.008;
+        view.elevation = Math.min(80 * Math.PI / 180, Math.max(8 * Math.PI / 180, elevation));
+      }
+      repaint();
     });
     canvas.addEventListener("pointerup", () => { drag = null; });
     canvas.addEventListener("pointercancel", () => { drag = null; });

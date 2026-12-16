@@ -76,7 +76,8 @@ def test_preview_shows_the_new_pose_and_fault_keeps_the_file(tmp_path, monkeypat
         assert 'id="add"' in view and 'id="view"' in view and 'id="run"' in view
         assert "/program/preview" in page and "/program/fault" in page
         assert "Проверочная ошибка" in page
-        assert "Поза этой точки" in page
+        assert "Левая кнопка крутит вид, правая сдвигает его." in page
+        assert "event.button === 2" in page
         assert "selected = index; render(); showDraft();" in page
         operator = _login(port)
         viewer = _login(port, "viewer", "viewer")
