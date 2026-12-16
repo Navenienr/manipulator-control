@@ -189,6 +189,7 @@
     let lastPose = null;
     let drag = null;
     let previewing = false;
+    let previewToken = 0;
     let rights = [];
     let pairId = "";
     let pairAction = "connect";
@@ -223,7 +224,7 @@
         button.type = "button";
         button.className = "point" + (index === selected ? " selected" : "");
         button.textContent = (index + 1) + ". " + point.name;
-        button.addEventListener("click", () => { selected = index; render(); });
+        button.addEventListener("click", () => { selected = index; render(); showDraft(); });
         item.append(button);
         list.append(item);
       });
@@ -311,6 +312,10 @@
     }
 
     async function command(path) {
+      if (path === "/program/run" || path === "/program/step" || path === "/program/stop") {
+        previewToken += 1;
+        previewing = false;
+      }
       const response = await fetch(path, {method: "POST"});
       if (!response.ok) { await readError(response); return; }
       note.textContent = "";
@@ -460,11 +465,8 @@
         if (response.ok) {
           const pose = await response.json();
           moving = pose.state === "running" || pose.state === "stepping";
-          if (previewing && !moving) applyLock();
-          else {
-            previewing = false;
-            paint(pose);
-          }
+          if (previewing) applyLock();
+          else paint(pose);
         }
       } catch (error) {
         lead.textContent = "Нет ответа сервера.";
@@ -483,21 +485,24 @@
     }
 
     async function showDraft() {
-      if (!draft || moving) return;
+      if (!draft) return;
+      const token = ++previewToken;
       const point = draft.points[selected];
       const response = await fetch("/program/preview", {
         method: "POST",
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify({deg: point.deg.map(Number)}),
       });
+      if (token !== previewToken) return;
       if (!response.ok) { await readError(response); return; }
       const pose = await response.json();
+      if (token !== previewToken) return;
       pose.state = "idle";
       pose.point_index = selected;
       pose.returning = false;
       previewing = true;
       paint(pose);
-      lead.textContent = "Предпросмотр точки " + (selected + 1) + ".";
+      lead.textContent = "Точка " + (selected + 1) + ", " + point.name + ". Поза этой точки.";
     }
 
     nameInput.addEventListener("input", () => { draft.points[selected].name = nameInput.value; markDirty(); });

@@ -76,6 +76,8 @@ def test_preview_shows_the_new_pose_and_fault_keeps_the_file(tmp_path, monkeypat
         assert 'id="add"' in view and 'id="view"' in view and 'id="run"' in view
         assert "/program/preview" in page and "/program/fault" in page
         assert "Проверочная ошибка" in page
+        assert "Поза этой точки" in page
+        assert "selected = index; render(); showDraft();" in page
         operator = _login(port)
         viewer = _login(port, "viewer", "viewer")
         code, pose = _post(port, "/program/preview", {"deg": [0, -45, 60, 0, 45, 0]}, operator)
