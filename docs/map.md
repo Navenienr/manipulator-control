@@ -4,15 +4,13 @@
 
 ## Текущий этап
 
-Этап **1** в [stages.md](stages.md) закрыт: пульт точек. Страница программы — `/`. Прежний экран плат — `/color`. Цвет светодиода — `/color/lamp`.
-
-Дальше этап **2**: модель полиномов и общего отхода. Пока её приёмка не закрыта, прошивку звеньев не писать и не разворачивать серверы головы, архива, SCADA и участка. Кадр `ARMF` не писать: защита канала — этап 10, в конце. Супервизор пуст: `robot_pc/src/robot_pc/link/supervisor.py`.
+Этап **2** в [stages.md](stages.md) закрыт на модели: обрыв одного звена приводит руку в одну позу, стоп отменяет отход. Страница программы — `/`, платы — `/color`, светодиод — `/color/lamp`. Дальше этап **3**, рука в аудитории. Прошивку звеньев ещё не писать и не разворачивать серверы головы, архива, SCADA и участка. Кадр `ARMF` не писать: защита канала — этап 10, в конце.
 
 ## Уровни
 
 | Каталог | Сейчас | Куда смотреть |
 | --- | --- | --- |
-| `robot_pc` | Пульт, поиск ESP32, цвет W5500 | Точки входа ниже |
+| `robot_pc` | Пульт точек, модель отхода, поиск ESP32, цвет W5500 | Точки входа ниже |
 | `controller/w5500_evb_pico` | MicroPython: DHCP, объявление, TCP, светодиод, OLED | `main.py`, `config.py` |
 | `controller/esp32` | Только заголовки буфера, отхода, маяка и мигания | `include/` |
 | `messages` | Имена сообщений между уровнями | `messages/src/messages/` |
@@ -46,7 +44,7 @@
 | Мигание с пульта | `link/blink.py`, `api/routes/panel.py`, `web/index.html`. Тест: `tests/test_panel.py` |
 | Команды пульта | `api/routes/console.py`, `contracts/commands.py` |
 | Зрение | `vision/`, наружу только `contracts/targets.py`. В буфер звеньев кадр не пишется |
-| Полиномы и отход | Пока не писать. Позже: `link/supervisor.py`, `controller/esp32/include/joint_buffer.h`, `retreat.h` |
+| Полиномы и отход | `link/polynomial.py`, `link/joint_model.py`, `link/supervisor.py`, `programs/limits.json`. Тесты: `tests/test_polynomial.py`, `tests/test_joint_model.py`, `tests/test_supervisor.py`. Прошивку не писать |
 | Защита канала | Пока не писать. Этап 10 в `docs/stages.md`, кадр `ARMF` в `docs/architecture.md` |
 | Учёт, архив, SCADA, участок | `head/`, `historian/`, `scada/`, `cell/`, контракты в `messages/` |
 
