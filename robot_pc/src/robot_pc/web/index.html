@@ -19,7 +19,9 @@
     .on { background: #d9f5e5; }
     .off { background: #f8d9d9; }
     button { border: 0; border-radius: 8px; padding: 8px 12px; background: #2457d6; color: #fff; font: inherit; cursor: pointer; }
+    button.quiet { background: #e8eef5; color: #1c2430; }
     button:disabled { background: #b7c0cc; cursor: default; }
+    input { border: 1px solid #d9e0e8; border-radius: 8px; padding: 8px 10px; font: inherit; }
     .empty { color: #526070; margin: 0; }
     .back { margin: -12px 0 18px; }
     a { color: #2457d6; }
@@ -28,8 +30,19 @@
 <body>
   <main>
     <h1>ПК манипулятора</h1>
-    <p class="lead" id="lead">Ждём данные сервера.</p>
-    <p class="back"><a href="/color">Цвет светодиода</a></p>
+    <section id="login-box">
+      <h2>Вход</h2>
+      <p class="lead">Войдите, чтобы увидеть пульт.</p>
+      <p>
+        <input id="login" autocomplete="username" placeholder="логин">
+        <input id="password" type="password" autocomplete="current-password" placeholder="пароль">
+        <button type="button" id="enter">Войти</button>
+      </p>
+      <p class="lead" id="login-note"></p>
+    </section>
+    <div id="app" hidden>
+    <p class="lead" id="lead"></p>
+    <p class="back"><a href="/">К программе</a> · <a href="/color/lamp">Цвет светодиода</a></p>
     <section>
       <h2>Сервер</h2>
       <table>
@@ -45,6 +58,8 @@
       </table>
       <p class="empty" id="boards-empty" hidden>Плат пока нет. Поиск пишет список, когда процесс связи запущен и плата шлёт маяк.</p>
     </section>
+    <button type="button" id="leave" class="quiet">Выйти</button>
+    </div>
   </main>
   <script>
     const lead = document.querySelector("#lead");
@@ -105,13 +120,64 @@
       }
     }
 
+    const app = document.querySelector("#app");
+    const loginBox = document.querySelector("#login-box");
+    const loginNote = document.querySelector("#login-note");
+    let live = false;
+    let timer = 0;
+
     async function refresh() {
-      const response = await fetch("/status");
+      if (!live) return;
+      const response = await fetch("/status", {cache: "no-store"});
+      if (!response.ok) return;
       draw(await response.json());
     }
 
-    refresh();
-    setInterval(refresh, 1000);
+    function start() {
+      if (live) return;
+      live = true;
+      refresh();
+      timer = setInterval(refresh, 1000);
+    }
+
+    function stop() {
+      live = false;
+      clearInterval(timer);
+    }
+
+    async function refreshSession() {
+      const response = await fetch("/session", {cache: "no-store"});
+      const data = await response.json();
+      const user = data.user;
+      loginBox.hidden = Boolean(user);
+      app.hidden = !user;
+      if (!user) { stop(); return; }
+      loginNote.textContent = "";
+      start();
+    }
+
+    document.querySelector("#enter").addEventListener("click", async () => {
+      const response = await fetch("/session/login", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+          login: document.querySelector("#login").value.trim(),
+          password: document.querySelector("#password").value,
+        }),
+      });
+      if (!response.ok) {
+        loginNote.textContent = "Логин или пароль не подошли.";
+        return;
+      }
+      document.querySelector("#password").value = "";
+      await refreshSession();
+    });
+    document.querySelector("#leave").addEventListener("click", async () => {
+      await fetch("/session/logout", {method: "POST"});
+      await refreshSession();
+    });
+
+    refreshSession();
   </script>
 </body>
 </html>

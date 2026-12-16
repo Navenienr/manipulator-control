@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, BeforeValidator, Field
 
 from robot_pc.link.color import code_ok
+from robot_pc.program.access import deny, require_login
 
 log = logging.getLogger(__name__)
 router = APIRouter(tags=["color"])
@@ -57,33 +58,45 @@ class UnlockBody(BaseModel):
     code: _Code
 
 
-@router.get("/color")
-@router.get("/color/")
+@router.get("/color/lamp")
+@router.get("/color/lamp/")
 async def color_page() -> FileResponse:
     return FileResponse(_PAGE, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/color/status")
 async def color_status(request: Request) -> JSONResponse:
+    denied = require_login(request)
+    if denied is not None:
+        return denied
     return JSONResponse(request.app.state.color.status(), headers={"Cache-Control": "no-store"})
 
 
 @router.post("/color/pair")
-async def color_pair(body: PairBody, request: Request) -> dict:
+async def color_pair(body: PairBody, request: Request):
+    denied = deny(request, "board")
+    if denied is not None:
+        return denied
     result = await request.app.state.color.begin_pair(body.id, body.action)
     log.info("color pair %s %s -> %s", body.id, body.action, result)
     return {"ok": result == "ready", "result": result}
 
 
 @router.post("/color/unlock")
-async def color_unlock(body: UnlockBody, request: Request) -> dict:
+async def color_unlock(body: UnlockBody, request: Request):
+    denied = deny(request, "board")
+    if denied is not None:
+        return denied
     result = await request.app.state.color.submit_pair(body.id, body.code)
     log.info("color unlock %s -> %s", body.id, result)
     return {"ok": result in ("ok", "reset"), "result": result}
 
 
 @router.post("/color/set")
-async def color_set(body: ColorBody, request: Request) -> dict:
+async def color_set(body: ColorBody, request: Request):
+    denied = deny(request, "board")
+    if denied is not None:
+        return denied
     hub = request.app.state.color
     sent = await hub.set_color(body.r, body.g, body.b)
     state = hub.status()

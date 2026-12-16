@@ -52,25 +52,41 @@ def test_panel_blinks_only_an_online_controller(tmp_path, monkeypatch):
 
     monkeypatch.setattr("robot_pc.api.routes.panel.send_blink", capture)
     _write_controller(path, online=True, ipv4="192.168.10.20")
-    result = asyncio.run(blink(BlinkRequest(device_id="arm-1")))
+    result = asyncio.run(blink(BlinkRequest(device_id="arm-1"), _signed_in()))
     assert result == {"status": "sent", "device_id": "arm-1", "ipv4": "192.168.10.20"}
     assert sent == [("192.168.10.20", 37021, b"ARMC\x01\x01")]
 
     sent.clear()
     _write_controller(path, online=False, ipv4="192.168.10.20")
     with pytest.raises(HTTPException) as offline:
-        asyncio.run(blink(BlinkRequest(device_id="arm-1")))
+        asyncio.run(blink(BlinkRequest(device_id="arm-1"), _signed_in()))
     assert offline.value.status_code == 409
 
     _write_controller(path, online=True, ipv4="")
     with pytest.raises(HTTPException) as no_address:
-        asyncio.run(blink(BlinkRequest(device_id="arm-1")))
+        asyncio.run(blink(BlinkRequest(device_id="arm-1"), _signed_in()))
     assert no_address.value.status_code == 409
 
     with pytest.raises(HTTPException) as unknown:
-        asyncio.run(blink(BlinkRequest(device_id="missing")))
+        asyncio.run(blink(BlinkRequest(device_id="missing"), _signed_in()))
     assert unknown.value.status_code == 404
     assert sent == []
+
+
+def _signed_in():
+    class Access:
+        def lookup(self, token):
+            return {"login": "operator"} if token == "ok" else None
+
+    class Request:
+        headers = {}
+        cookies = {"robot_pc_session": "ok"}
+
+        class app:
+            class state:
+                access = Access()
+
+    return Request()
 
 
 def _write_controller(path, *, online: bool, ipv4: str) -> None:

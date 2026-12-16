@@ -46,7 +46,19 @@
 <body>
   <main>
     <h1>Цвет светодиода</h1>
-    <p class="lead" id="lead">Ждём данные сервера.</p>
+    <section id="login-box">
+      <h2>Вход</h2>
+      <p class="lead">Код платы принимают оператор и техник. Учебные пароли совпадают с логином: operator, technician.</p>
+      <div class="pair-line">
+        <input id="login" autocomplete="username" placeholder="логин">
+        <input id="password" type="password" autocomplete="current-password" placeholder="пароль">
+        <button type="button" class="pair" id="enter">Войти</button>
+      </div>
+      <p class="lead" id="login-note"></p>
+    </section>
+    <div id="app" hidden>
+    <p class="lead" id="lead"></p>
+    <p class="lead" id="who-line"></p>
     <section>
       <h2>Связь</h2>
       <table>
@@ -62,7 +74,7 @@
     </section>
     <section>
       <h2>Платы</h2>
-      <div id="boards">Плат пока нет.</div>
+      <div id="boards"></div>
       <div class="pair-line">
         <input id="pair-code" class="code" maxlength="8" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="код с экрана">
         <button type="button" class="pair" id="pair-confirm">Подключить</button>
@@ -83,7 +95,9 @@
       <label class="slider g"><span>G <b id="g-val">0</b></span><input id="g" type="range" min="0" max="255" value="0" step="1"></label>
       <label class="slider b"><span>B <b id="b-val">0</b></span><input id="b" type="range" min="0" max="255" value="0" step="1"></label>
     </section>
-    <p class="back"><a href="/">К пульту манипулятора</a></p>
+    <p class="back"><a href="/color">К прежнему пульту</a></p>
+    <button type="button" class="pair" id="leave">Выйти</button>
+    </div>
   </main>
   <script>
     const lead = document.querySelector("#lead");
@@ -265,16 +279,6 @@
       }
     }
 
-    async function refresh() {
-      try {
-        const response = await fetch("/color/status", {cache: "no-store"});
-        if (!response.ok) throw new Error(String(response.status));
-        draw(await response.json());
-      } catch (err) {
-        lead.textContent = "Страница не достучалась до сервера на компьютере.";
-      }
-    }
-
     for (const button of document.querySelectorAll(".colors button")) {
       button.addEventListener("click", () => {
         const r = Number(button.dataset.r);
@@ -297,8 +301,64 @@
     gInput.addEventListener("input", onSlider);
     bInput.addEventListener("input", onSlider);
     pairConfirm.addEventListener("click", submitPair);
-    refresh();
-    setInterval(refresh, 1000);
+    const app = document.querySelector("#app");
+    const loginBox = document.querySelector("#login-box");
+    const loginNote = document.querySelector("#login-note");
+    let live = false;
+    let timer = 0;
+
+    async function refresh() {
+      if (!live) return;
+      try {
+        const response = await fetch("/color/status", {cache: "no-store"});
+        if (!response.ok) throw new Error(String(response.status));
+        draw(await response.json());
+      } catch (err) {
+        lead.textContent = "Страница не достучалась до сервера на компьютере.";
+      }
+    }
+
+    function start() {
+      if (live) return;
+      live = true;
+      refresh();
+      timer = setInterval(() => { if (live) refresh(); }, 1000);
+    }
+
+    function stop() {
+      live = false;
+      clearInterval(timer);
+    }
+
+    async function refreshSession() {
+      const response = await fetch("/session", {cache: "no-store"});
+      const data = await response.json();
+      const user = data.user;
+      loginBox.hidden = Boolean(user);
+      app.hidden = !user;
+      if (!user) { stop(); return; }
+      document.querySelector("#who-line").textContent = user.name + " · " + user.title + ".";
+      loginNote.textContent = "";
+      start();
+    }
+
+    document.querySelector("#enter").addEventListener("click", async () => {
+      const result = await postJson("/session/login", {
+        login: document.querySelector("#login").value.trim(),
+        password: document.querySelector("#password").value,
+      });
+      document.querySelector("#password").value = "";
+      if (!result.ok) {
+        loginNote.textContent = "Логин или пароль не подошли.";
+        return;
+      }
+      await refreshSession();
+    });
+    document.querySelector("#leave").addEventListener("click", async () => {
+      await fetch("/session/logout", {method: "POST"});
+      await refreshSession();
+    });
+    refreshSession();
   </script>
 </body>
 </html>

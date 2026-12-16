@@ -17,6 +17,7 @@ from robot_pc.link.color import (
     encode_reset,
     encode_want,
     exchange,
+    local_ips_for_dest,
     parse_hello,
     parse_reply,
 )
@@ -145,11 +146,22 @@ class ColorHub:
             "color": {"r": red, "g": green, "b": blue},
         }
 
-    def note_hello(self, board_id: str, ipv4: str) -> None:
+    def note_hello(
+        self,
+        board_id: str,
+        ipv4: str,
+        *,
+        source_ip: str | None = None,
+        via_ip: str | None = None,
+    ) -> None:
+        reach = source_ip or ipv4
         previous = self._boards.get(board_id)
-        self._boards[board_id] = {"ip": ipv4, "seen": time.monotonic()}
-        if previous is None or previous["ip"] != ipv4:
-            log.info("board hello %s %s", board_id, ipv4)
+        entry: dict[str, float | str] = {"ip": reach, "claimed": ipv4, "seen": time.monotonic()}
+        if via_ip:
+            entry["via"] = via_ip
+        self._boards[board_id] = entry
+        if previous is None or previous.get("ip") != reach or previous.get("claimed") != ipv4:
+            log.info("board hello %s %s via %s", board_id, reach, via_ip or "?")
 
     async def begin_pair(self, board_id: str, action: str) -> str:
         if action not in ("connect", "reset") or not code_ok(board_id):
@@ -173,7 +185,8 @@ class ColorHub:
         _drop(writer)
         if writer is not None:
             await asyncio.sleep(0.6)
-        reply = await self._ask(dest, encode_want(board_id))
+        via = str(item.get("via") or "")
+        reply = await self._ask(dest, encode_want(board_id), via)
         parsed = parse_reply(reply)
         if parsed == ("READY", board_id):
             self.pending_id = board_id
@@ -201,7 +214,8 @@ class ColorHub:
             payload = encode_code(board_id, code)
         else:
             payload = encode_reset(board_id, code)
-        reply = await self._ask(dest, payload)
+        via = str(item.get("via") or "")
+        reply = await self._ask(dest, payload, via)
         parsed = parse_reply(reply)
         if action == "connect" and parsed == ("OK", board_id):
             self.pending_id = None
@@ -227,23 +241,20 @@ class ColorHub:
         self.auth_result = "silent"
         return "silent"
 
-    async def _ask(self, dest: str, payload: bytes) -> bytes | None:
-        reply = await asyncio.to_thread(
-            exchange,
-            self._local_ip(),
-            dest,
-            self.announce_port,
-            payload,
-        )
-        if reply is None:
-            reply = await asyncio.to_thread(
-                exchange,
-                self._local_ip(),
-                dest,
-                self.announce_port,
-                payload,
-            )
-        return reply
+    async def _ask(self, dest: str, payload: bytes, via: str = "") -> bytes | None:
+        local_ips = self._exchange_locals(dest, via or None)
+        for local_ip in local_ips:
+            for _ in range(2):
+                reply = await asyncio.to_thread(
+                    exchange,
+                    local_ip,
+                    dest,
+                    self.announce_port,
+                    payload,
+                )
+                if reply is not None:
+                    return reply
+        return None
 
     async def set_color(self, red: int, green: int, blue: int) -> bool:
         color = (_byte(red), _byte(green), _byte(blue))
@@ -378,7 +389,8 @@ class ColorHub:
             if not fresh and not connected and not self._pair_holds(board_id):
                 stale.append(board_id)
                 continue
-            rows.append({"id": board_id, "ipv4": item["ip"], "connected": bool(connected)})
+            shown = item.get("claimed") or item["ip"]
+            rows.append({"id": board_id, "ipv4": shown, "connected": bool(connected)})
         for board_id in stale:
             self._boards.pop(board_id, None)
         if (
@@ -406,12 +418,15 @@ class ColorHub:
             return {"ip": self.pending_ip, "seen": time.monotonic()}
         return None
 
-    def _local_ip(self) -> str:
-        if self.announced_ips:
-            return self.announced_ips[0]
-        if self.server_ip:
-            return self.server_ip
-        return ""
+    def _exchange_locals(self, dest: str, via: str | None) -> list[str]:
+        ordered = local_ips_for_dest(dest, self.announced_ips, server_ip=self.server_ip)
+        if via in ("", "0.0.0.0"):
+            via = None
+        if not via:
+            return ordered
+        if via in ordered:
+            return [via, *[ip for ip in ordered if ip != via]]
+        return [via, *ordered]
 
 
 def _byte(value: int) -> int:
@@ -455,13 +470,27 @@ def _set_option(sock: socket.socket, level: int, option: int, value: int) -> Non
 class _HelloProtocol(asyncio.DatagramProtocol):
     def __init__(self, hub: ColorHub) -> None:
         self.hub = hub
+        self.transport: asyncio.DatagramTransport | None = None
+
+    def connection_made(self, transport) -> None:
+        self.transport = transport
 
     def datagram_received(self, data: bytes, addr) -> None:
         parsed = parse_hello(data)
         if parsed is None:
             return
         board_id, board_ip = parsed
-        self.hub.note_hello(board_id, board_ip or addr[0])
+        via_ip = None
+        if self.transport is not None:
+            local = self.transport.get_extra_info("sockname")
+            if local is not None and local[0] not in ("0.0.0.0", ""):
+                via_ip = local[0]
+        self.hub.note_hello(
+            board_id,
+            board_ip or addr[0],
+            source_ip=addr[0],
+            via_ip=via_ip,
+        )
 
 
 def _drop(writer: asyncio.StreamWriter | None) -> None:

@@ -221,6 +221,22 @@ def test_unusable_cable_does_not_block_wifi():
     assert select_media(both_down, elapsed_ms=10_000, found_medium=None, ethernet=True) == []
 
 
+def _signed_in():
+    class Access:
+        def lookup(self, token):
+            return {"login": "operator"} if token == "ok" else None
+
+    class Request:
+        headers = {}
+        cookies = {"robot_pc_session": "ok"}
+
+        class app:
+            class state:
+                access = Access()
+
+    return Request()
+
+
 def test_discovery_state_is_what_the_panel_reads(tmp_path, monkeypatch):
     path = tmp_path / "controllers.json"
     monkeypatch.setenv("ROBOT_PC_DISCOVERY_STATE", str(path))
@@ -242,7 +258,7 @@ def test_discovery_state_is_what_the_panel_reads(tmp_path, monkeypatch):
     )
     assert discovery_running(path) is True
     assert discovery_running(path, now_s=path.stat().st_mtime + 5) is False
-    listed = asyncio.run(list_controllers())
+    listed = asyncio.run(list_controllers(_signed_in()))
     assert listed["listening"] == [{"name": "en0", "kind": "wifi"}]
     assert listed["controllers"][0]["device_id"] == "arm-1"
     assert listed["controllers"][0]["ipv4"] == "10.0.0.8"

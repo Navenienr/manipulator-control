@@ -127,6 +127,34 @@ def parse_reply(payload: bytes | None) -> tuple[str, str] | None:
     return parts[0], parts[2]
 
 
+def local_ips_for_dest(
+    dest_ip: str,
+    announced: list[str],
+    *,
+    server_ip: str | None = None,
+) -> list[str]:
+    """С каких IPv4 ПК слать UDP к плате: сначала та же /24, что и адрес платы."""
+
+    if not valid_ipv4(dest_ip):
+        raise ValueError(f"bad dest {dest_ip}")
+    ordered: list[str] = []
+    seen: set[str] = set()
+    if announced:
+        prefix = dest_ip.rsplit(".", 1)[0]
+        for ip in announced:
+            if ip.rsplit(".", 1)[0] == prefix and ip not in seen:
+                seen.add(ip)
+                ordered.append(ip)
+        for ip in announced:
+            if ip not in seen:
+                seen.add(ip)
+                ordered.append(ip)
+        return ordered
+    if server_ip and valid_ipv4(server_ip):
+        return [server_ip]
+    return [""]
+
+
 def exchange(local_ip: str, dest_ip: str, dest_port: int, payload: bytes, timeout: float = 1.5) -> bytes | None:
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:

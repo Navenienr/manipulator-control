@@ -31,6 +31,7 @@ from robot_pc.link.color import (
     make_code,
     parse_announce,
     parse_hello,
+    local_ips_for_dest,
     parse_ifconfig,
     parse_ip_addr,
     parse_reply,
@@ -277,6 +278,7 @@ def test_firmware_waits_for_an_announcement_and_dials_out():
     assert "HELLO_PORT = 37222" in config
     assert 'ID_FILE = "board_id.txt"' in config
     assert f'CODE_ALPHABET = "{ALPHABET}"' in config
+    assert "take_announce" in main and "same_subnet" in main
     assert "WANT" in main and "enter code" in main and "HELLO 1" in main
     assert "pair deny" in main and "DENY 1" in main
     assert "id button" in main and "bootsel_down" in main and "bootsel_button" in main
@@ -427,17 +429,21 @@ def test_color_page_keeps_working_without_a_board():
     thread.start()
     try:
         assert _until_sync(lambda: server.started, 5)
-        page = urllib.request.urlopen(f"http://127.0.0.1:{port}/color", timeout=2)
+        page = urllib.request.urlopen(f"http://127.0.0.1:{port}/color/lamp", timeout=2)
         body = page.read().decode()
         assert "Red" in body and "Green" in body and "Blue" in body
         assert "White" in body and "Off" in body
         assert 'id="r"' in body and 'id="g"' in body and 'id="b"' in body
         home = urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=2)
-        assert "ПК манипулятора" in home.read().decode()
+        home_body = home.read().decode()
+        assert "/program/pose" in home_body and "/program/run" in home_body
+        old = urllib.request.urlopen(f"http://127.0.0.1:{port}/color", timeout=2)
+        assert "ПК манипулятора" in old.read().decode()
         health = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2))
         assert health["status"] == "ok"
 
-        status = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/color/status", timeout=2))
+        cookie = _login(port)
+        status = _json(port, "/color/status", cookie)
         assert status["listening"] is True
         assert status["tcp_port"] == hub.tcp_port != 0
         assert status["hello_port"] == hub.hello_port != 0
@@ -447,14 +453,14 @@ def test_color_page_keeps_working_without_a_board():
         request = urllib.request.Request(
             f"http://127.0.0.1:{port}/color/set",
             data=json.dumps({"r": 10, "g": 20, "b": 30}).encode(),
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", "Cookie": cookie},
             method="POST",
         )
         result = json.load(urllib.request.urlopen(request, timeout=2))
         assert result["ok"] is True
         assert result["sent"] is False
         assert result["connected"] is False
-        status = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/color/status", timeout=2))
+        status = _json(port, "/color/status", cookie)
         assert status["color"] == {"r": 10, "g": 20, "b": 30}
 
         bad = urllib.request.Request(
@@ -476,7 +482,7 @@ def test_color_page_keeps_working_without_a_board():
         with pytest.raises(urllib.error.HTTPError) as caught:
             urllib.request.urlopen(flagged, timeout=2)
         assert caught.value.code == 422
-        status = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/color/status", timeout=2))
+        status = _json(port, "/color/status", cookie)
         assert status["color"] == {"r": 10, "g": 20, "b": 30}
     finally:
         server.should_exit = True
@@ -516,6 +522,47 @@ def test_color_frames_reject_a_foreign_or_unusable_address():
     assert parse_ifconfig("\tinet 127.0.0.1 netmask 0xff000000 broadcast 127.255.255.255") == []
     duplicated = "\tinet 10.0.0.8 netmask 0xffffff00 broadcast 10.0.0.255"
     assert parse_ifconfig("\n".join([duplicated, duplicated])) == [("10.0.0.8", "10.0.0.255")]
+
+
+def test_local_ips_for_dest_prefers_the_board_subnet():
+    announced = ["10.0.0.8", "192.168.1.5", "192.168.1.6"]
+    assert local_ips_for_dest("192.168.1.50", announced) == [
+        "192.168.1.5",
+        "192.168.1.6",
+        "10.0.0.8",
+    ]
+    assert local_ips_for_dest("10.0.0.12", announced) == ["10.0.0.8", "192.168.1.5", "192.168.1.6"]
+
+
+def test_begin_pair_uses_the_subnet_that_reaches_the_board(monkeypatch):
+    attempts: list[str] = []
+
+    def fake_exchange(local_ip, dest_ip, dest_port, payload, timeout=1.5):
+        attempts.append(local_ip)
+        if local_ip == "192.168.1.5":
+            return b"READY 1 Ab3Kx9Qm"
+        return None
+
+    monkeypatch.setattr("robot_pc.link.color_hub.exchange", fake_exchange)
+    asyncio.run(_begin_pair_uses_the_subnet_that_reaches_the_board(attempts))
+
+
+async def _begin_pair_uses_the_subnet_that_reaches_the_board(attempts):
+    hub = ColorHub(tcp_port=0, announce_port=37220, hello_port=None, board_ttl=30)
+    await hub.start(host="127.0.0.1", announce=False)
+    try:
+        hub.announced_ips = ["10.0.0.8", "192.168.1.5"]
+        hub.note_hello(
+            "Ab3Kx9Qm",
+            "192.168.1.50",
+            source_ip="192.168.1.50",
+            via_ip="192.168.1.5",
+        )
+        assert await hub.begin_pair("Ab3Kx9Qm", "connect") == "ready"
+        assert attempts[0] == "192.168.1.5"
+        assert "10.0.0.8" not in attempts
+    finally:
+        await hub.stop()
 
 
 def test_exchange_returns_none_when_the_board_is_silent():
@@ -701,7 +748,7 @@ def test_pair_routes_retry_a_silent_board_and_keep_the_browser_off_it(monkeypatc
         request = urllib.request.Request(
             f"http://127.0.0.1:{port}{path}",
             data=json.dumps(payload).encode(),
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", "Cookie": _login(port)},
             method="POST",
         )
         try:
@@ -734,7 +781,7 @@ def test_pair_routes_retry_a_silent_board_and_keep_the_browser_off_it(monkeypatc
         assert code == 200 and body == {"ok": False, "result": "deny"}
         code, body = post("/color/unlock", {"id": board_id, "code": "23456789"})
         assert code == 200 and body == {"ok": True, "result": "ok"}
-        status = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/color/status", timeout=2))
+        status = _json(port, "/color/status", _login(port))
         assert status["board_connected"] is False
     finally:
         server.should_exit = True
@@ -755,6 +802,25 @@ async def _until(predicate, timeout=1.0):
             return True
         await asyncio.sleep(0.01)
     return False
+
+
+def _json(port: int, path: str, cookie: str):
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{port}{path}",
+        headers={"Cookie": cookie},
+    )
+    return json.load(urllib.request.urlopen(request, timeout=2))
+
+
+def _login(port: int, login: str = "operator", password: str = "operator") -> str:
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{port}/session/login",
+        data=json.dumps({"login": login, "password": password}).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=2) as response:
+        return response.headers["Set-Cookie"].split(";", 1)[0]
 
 
 def _until_sync(predicate, timeout):

@@ -204,6 +204,21 @@ def server_ip_ok(ip):
     return True
 
 
+def same_subnet(a, b):
+    if not valid_ipv4(a) or not valid_ipv4(b):
+        return False
+    return a.rsplit(".", 1)[0] == b.rsplit(".", 1)[0]
+
+
+def take_announce(ip):
+    # Чужое объявление с Wi‑Fi не должно затирать сервер в той же подсети, что и плата.
+    if not server_ip:
+        return True
+    if same_subnet(server_ip, ip_addr) and not same_subnet(ip, ip_addr):
+        return False
+    return True
+
+
 def code_ok(code):
     if len(code) != 8:
         return False
@@ -545,7 +560,9 @@ def remember_server(ip, port):
 def handle_packet(udp, data, addr):
     found = parse_announce(data)
     if found:
-        remember_server(found[0], found[1])
+        ip, port = found
+        if take_announce(ip):
+            remember_server(ip, port)
         send_hello(udp)
         challenge_alive()
         return None
