@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "name": "Учебная",
+  "speed_deg_s": 30,
+  "speed_mm_s": 50,
+  "joints": [
+    {"id": "q1", "name": "Основание", "min_deg": -170, "max_deg": 170},
+    {"id": "q2", "name": "Плечо", "min_deg": -170, "max_deg": 170},
+    {"id": "q3", "name": "Локоть", "min_deg": -140, "max_deg": 140},
+    {"id": "q4", "name": "Запястье 1", "min_deg": -170, "max_deg": 170},
+    {"id": "q5", "name": "Запястье 2", "min_deg": -120, "max_deg": 120},
+    {"id": "q6", "name": "Запястье 3", "min_deg": -170, "max_deg": 170}
+  ],
+  "points": [
+    {"id": "home", "name": "Дом", "deg": [0, -45, 60, 0, 45, 0]},
+    {"id": "side", "name": "В сторону", "deg": [20, -40, 55, 10, 40, 15], "via": "joints"},
+    {"id": "near", "name": "Ближе", "deg": [25, -38, 52, 12, 38, 18], "via": "line"}
+  ]
+}

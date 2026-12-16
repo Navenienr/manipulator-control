@@ -1,0 +1,657 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Программа точек</title>
+  <style>
+    :root { color-scheme: light; }
+    body { margin: 0; font: 16px/1.4 system-ui, sans-serif; background: #f4f6f8; color: #1c2430; }
+    main { max-width: 1240px; margin: 0 auto; padding: 28px 20px 48px; }
+    h1 { font-size: 1.4rem; margin: 0 0 6px; }
+    p.lead { margin: 0 0 12px; color: #526070; }
+    .back { margin: 0 0 18px; }
+    a { color: #2457d6; }
+    .workspace { display: grid; grid-template-columns: minmax(180px, 220px) minmax(240px, 300px) minmax(280px, 1fr); gap: 16px; align-items: start; }
+    section { background: #fff; border: 1px solid #d9e0e8; border-radius: 12px; padding: 16px 18px; }
+    h2 { font-size: 1rem; margin: 0 0 12px; }
+    ol.points { list-style: none; margin: 0 0 12px; padding: 0; }
+    ol.points button.point { display: block; width: 100%; text-align: left; background: transparent; color: inherit; border-radius: 8px; }
+    ol.points button.point.selected { background: #e8eef5; }
+    label { display: block; margin: 0 0 10px; font-size: 0.85rem; color: #526070; }
+    input, select { width: 100%; box-sizing: border-box; margin-top: 4px; padding: 8px; border: 1px solid #d9e0e8; border-radius: 8px; font: inherit; color: inherit; background: #fff; }
+    .row { display: flex; gap: 8px; }
+    .row label { flex: 1; }
+    canvas { width: 100%; height: auto; background: #fff; border-radius: 8px; cursor: grab; touch-action: none; }
+    .readout { margin: 8px 0 0; color: #526070; font-size: 0.85rem; }
+    .bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+    button, a.button { border: 0; border-radius: 8px; padding: 8px 12px; background: #2457d6; color: #fff; font: inherit; cursor: pointer; text-decoration: none; }
+    button:disabled { background: #b7c0cc; cursor: default; }
+    button.quiet { background: #e8eef5; color: #1c2430; }
+    .note { min-height: 1.4em; margin: 8px 0 0; color: #8a2a2a; }
+    .board-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+    .board-row span { font-family: ui-monospace, monospace; font-weight: 700; }
+    .tag { display: inline-block; padding: 2px 8px; border-radius: 999px; background: #e8eef5; }
+    .on { background: #d9f5e5; }
+    .off { background: #f8d9d9; }
+    .pair-line { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-top: 12px; }
+    .pair-line label { flex: 1; min-width: 12rem; }
+    @media (max-width: 980px) {
+      .workspace { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Программа точек</h1>
+    <p class="back"><a href="/color">Прежний пульт</a></p>
+    <section id="login-box">
+      <h2>Вход</h2>
+      <p class="lead">Группа записана за работником. Пуск программы доступен оператору, код платы — оператору и технику.</p>
+      <div class="row">
+        <label>Логин<input id="login" autocomplete="username"></label>
+        <label>Пароль<input id="password" type="password" autocomplete="current-password"></label>
+      </div>
+      <button type="button" id="enter">Войти</button>
+      <p class="lead">Учебные пароли совпадают с логином: operator, technician, foreman, viewer.</p>
+      <p class="lead" id="login-note"></p>
+    </section>
+    <div id="app" hidden>
+    <p class="lead" id="lead"></p>
+    <section id="who" hidden>
+      <h2>Работник</h2>
+      <p class="lead" id="who-line"></p>
+      <button type="button" id="leave" class="quiet">Выйти</button>
+    </section>
+    <section>
+      <h2>Плата</h2>
+      <p class="lead" id="board-lead"></p>
+      <div id="boards"></div>
+      <div class="pair-line">
+        <label>Код с экрана<input id="pair-code" maxlength="8" autocomplete="off" spellcheck="false"></label>
+        <button type="button" id="pair-confirm">Подключить</button>
+      </div>
+      <p class="lead" id="pair-note"></p>
+    </section>
+    <div class="workspace">
+      <section>
+        <h2>Точки</h2>
+        <ol class="points" id="points"></ol>
+        <div class="row">
+          <button type="button" id="add" class="quiet">Добавить</button>
+          <button type="button" id="remove" class="quiet">Удалить</button>
+        </div>
+      </section>
+      <section>
+        <h2>Точка</h2>
+        <label>Название<input id="name" maxlength="40"></label>
+        <div id="joints"></div>
+        <div class="row">
+          <label>Суставы, град/с<input id="speed-deg" type="number" min="1" max="120" step="1"></label>
+          <label>Прямая, мм/с<input id="speed-mm" type="number" min="1" max="500" step="1"></label>
+        </div>
+        <label id="via-row">Переход
+          <select id="via">
+            <option value="joints">по суставам</option>
+            <option value="line">по прямой</option>
+          </select>
+        </label>
+        <label>После программы
+          <select id="return-via">
+            <option value="">остаться на последней</option>
+            <option value="joints">в начало по суставам</option>
+            <option value="line">в начало по прямой</option>
+          </select>
+        </label>
+      </section>
+      <section>
+        <h2>Рука</h2>
+        <canvas id="view" width="640" height="360"></canvas>
+        <button type="button" id="view-reset" class="quiet">Как сначала</button>
+        <p class="readout" id="readout"></p>
+      </section>
+    </div>
+    <div class="bar">
+      <button type="button" id="save">Сохранить</button>
+      <a class="button" id="download" href="/program/document/file">Скачать</a>
+      <button type="button" id="open" class="quiet">Открыть файл</button>
+      <input id="file" type="file" accept="application/json,.json" hidden>
+      <button type="button" id="run">Пуск</button>
+      <button type="button" id="step">Шаг</button>
+      <button type="button" id="stop" class="quiet">Стоп</button>
+    </div>
+    <p class="note" id="note"></p>
+    </div>
+  </main>
+  <script>
+    const lead = document.querySelector("#lead");
+    const note = document.querySelector("#note");
+    const list = document.querySelector("#points");
+    const nameInput = document.querySelector("#name");
+    const jointsBox = document.querySelector("#joints");
+    const speedDeg = document.querySelector("#speed-deg");
+    const speedMm = document.querySelector("#speed-mm");
+    const viaRow = document.querySelector("#via-row");
+    const viaInput = document.querySelector("#via");
+    const returnVia = document.querySelector("#return-via");
+    const canvas = document.querySelector("#view");
+    const readout = document.querySelector("#readout");
+    const states = {idle: "ожидание", running: "пуск", stepping: "шаг", holding: "удержание", stopped: "стоп"};
+    const errors = {
+      too_few_points: "Нужны хотя бы две точки.",
+      program_finished: "Программа уже на последней точке. Выберите возврат в начало, чтобы уехать домой.",
+      playing: "Пока идёт движение, файл не меняется.",
+      login_required: "Сначала войдите.",
+      forbidden: "Этой группе команда недоступна.",
+      bad_login: "Логин или пароль не подошли.",
+      invalid_document: "Документ не принят.",
+      unreachable: "Прямая недостижима.",
+      singular: "На прямой сингулярность.",
+      bad_upload: "Файл не похож на JSON.",
+    };
+
+    const boardsBox = document.querySelector("#boards");
+    const boardLead = document.querySelector("#board-lead");
+    const pairCode = document.querySelector("#pair-code");
+    const pairConfirm = document.querySelector("#pair-confirm");
+    const pairNote = document.querySelector("#pair-note");
+    const loginBox = document.querySelector("#login-box");
+    const loginNote = document.querySelector("#login-note");
+    const app = document.querySelector("#app");
+    const who = document.querySelector("#who");
+    const whoLine = document.querySelector("#who-line");
+    const view = {azimuth: 40 * Math.PI / 180, elevation: 28 * Math.PI / 180, distance: 700, ready: false};
+    const aim = [0, 0, 150];
+    let draft = null;
+    let selected = 0;
+    let dirty = false;
+    let moving = false;
+    let live = false;
+    let boardTimer = 0;
+    let lastPose = null;
+    let drag = null;
+    let rights = [];
+    let pairId = "";
+    let pairAction = "connect";
+
+    function can(right) {
+      return rights.includes(right);
+    }
+
+    function pointPayload(point, index) {
+      const item = {id: point.id, name: point.name, deg: point.deg.map(Number)};
+      if (index > 0) item.via = point.via || "joints";
+      return item;
+    }
+
+    function body() {
+      return {
+        version: draft.version,
+        name: draft.name,
+        speed_deg_s: Number(draft.speed_deg_s),
+        speed_mm_s: Number(draft.speed_mm_s),
+        joints: draft.joints,
+        points: draft.points.map(pointPayload),
+        return_via: returnVia.value || null,
+      };
+    }
+
+    function render() {
+      list.innerHTML = "";
+      draft.points.forEach((point, index) => {
+        const item = document.createElement("li");
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "point" + (index === selected ? " selected" : "");
+        button.textContent = (index + 1) + ". " + point.name;
+        button.addEventListener("click", () => { selected = index; render(); });
+        item.append(button);
+        list.append(item);
+      });
+      const point = draft.points[selected];
+      nameInput.value = point.name;
+      speedDeg.value = draft.speed_deg_s;
+      speedMm.value = draft.speed_mm_s;
+      returnVia.value = draft.return_via || "";
+      viaRow.hidden = selected === 0;
+      if (selected > 0) viaInput.value = point.via || "joints";
+      jointsBox.innerHTML = "";
+      draft.joints.forEach((joint, index) => {
+        const label = document.createElement("label");
+        label.textContent = joint.name;
+        const input = document.createElement("input");
+        input.type = "number";
+        input.step = "0.1";
+        input.min = joint.min_deg;
+        input.max = joint.max_deg;
+        input.value = point.deg[index];
+        input.addEventListener("input", () => {
+          draft.points[selected].deg[index] = Number(input.value);
+          markDirty();
+        });
+        label.append(input);
+        jointsBox.append(label);
+      });
+      applyLock();
+    }
+
+    function markDirty() {
+      dirty = true;
+      applyLock();
+    }
+
+    function applyLock() {
+      if (!draft) return;
+      const locked = moving || !can("program");
+      nameInput.disabled = locked;
+      speedDeg.disabled = locked;
+      speedMm.disabled = locked;
+      viaInput.disabled = locked;
+      returnVia.disabled = locked;
+      for (const input of jointsBox.querySelectorAll("input")) input.disabled = locked;
+      document.querySelector("#add").disabled = locked;
+      document.querySelector("#remove").disabled = locked || draft.points.length < 2;
+      document.querySelector("#save").disabled = locked;
+      document.querySelector("#open").disabled = locked;
+      document.querySelector("#run").disabled = dirty || moving || !can("program");
+      document.querySelector("#step").disabled = dirty || moving || !can("program");
+      document.querySelector("#stop").disabled = !can("program");
+      pairCode.disabled = !can("board");
+      pairConfirm.disabled = !can("board");
+    }
+
+    function explain(payload) {
+      const code = payload.detail || "invalid_document";
+      const text = errors[code] || code;
+      const segment = Number.isInteger(payload.segment) ? " Участок " + (payload.segment + 1) + "." : "";
+      const fields = Array.isArray(payload.fields) && payload.fields.length ? " " + payload.fields.join(", ") : "";
+      const target = app.hidden ? loginNote : note;
+      target.textContent = text + segment + fields;
+    }
+
+    async function readError(response) {
+      const payload = await response.json().catch(() => ({}));
+      explain(payload);
+    }
+
+    async function save() {
+      const response = await fetch("/program/document", {
+        method: "PUT",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(body()),
+      });
+      if (!response.ok) { await readError(response); return; }
+      draft = await response.json();
+      dirty = false;
+      note.textContent = "";
+      if (selected >= draft.points.length) selected = draft.points.length - 1;
+      render();
+    }
+
+    async function command(path) {
+      const response = await fetch(path, {method: "POST"});
+      if (!response.ok) { await readError(response); return; }
+      note.textContent = "";
+      paint(await response.json());
+    }
+
+    function sub(left, right) {
+      return [left[0] - right[0], left[1] - right[1], left[2] - right[2]];
+    }
+
+    function dot(left, right) {
+      return left[0] * right[0] + left[1] * right[1] + left[2] * right[2];
+    }
+
+    function cross(left, right) {
+      return [
+        left[1] * right[2] - left[2] * right[1],
+        left[2] * right[0] - left[0] * right[2],
+        left[0] * right[1] - left[1] * right[0],
+      ];
+    }
+
+    function unit(vector) {
+      const span = Math.hypot(vector[0], vector[1], vector[2]) || 1;
+      return [vector[0] / span, vector[1] / span, vector[2] / span];
+    }
+
+    function camera() {
+      const flat = Math.cos(view.elevation);
+      const eye = [
+        aim[0] + view.distance * flat * Math.cos(view.azimuth),
+        aim[1] + view.distance * flat * Math.sin(view.azimuth),
+        aim[2] + view.distance * Math.sin(view.elevation),
+      ];
+      const forward = unit(sub(aim, eye));
+      let right = cross(forward, [0, 0, 1]);
+      if (Math.hypot(right[0], right[1], right[2]) < 1e-6) right = [1, 0, 0];
+      right = unit(right);
+      return {eye, forward, right, up: unit(cross(right, forward))};
+    }
+
+    function project(point, cam) {
+      const offset = sub(point, cam.eye);
+      const depth = dot(offset, cam.forward);
+      if (depth < 20) return null;
+      const focal = (canvas.height / 2) / Math.tan((45 * Math.PI / 180) / 2);
+      return {
+        x: canvas.width / 2 + dot(offset, cam.right) * focal / depth,
+        y: canvas.height / 2 - dot(offset, cam.up) * focal / depth,
+        z: depth,
+      };
+    }
+
+    function fit(points) {
+      let radius = 250;
+      for (const point of points) {
+        radius = Math.max(radius, Math.hypot(point[0] - aim[0], point[1] - aim[1], point[2] - aim[2]));
+      }
+      view.distance = Math.min(2500, Math.max(200, radius / Math.sin((45 * Math.PI / 180) / 2) * 1.35));
+      view.ready = true;
+    }
+
+    function paint(pose) {
+      lastPose = pose;
+      moving = pose.state === "running" || pose.state === "stepping";
+      lead.textContent = pose.returning
+        ? "Возврат в начало."
+        : (states[pose.state] || pose.state) + ". Точка " + (pose.point_index + 1) + ".";
+      readout.textContent = (pose.deg || []).map((value) => Number(value).toFixed(1)).join("  ");
+      applyLock();
+      const cloud = [];
+      for (const point of pose.links_mm || []) cloud.push(point);
+      for (const point of pose.marks_mm || []) cloud.push(point);
+      for (const figure of pose.figures_mm || []) for (const point of figure) cloud.push(point);
+      for (const segment of pose.path_mm || []) for (const point of segment.samples || []) cloud.push(point);
+      if (!view.ready && cloud.length) fit(cloud);
+      const cam = camera();
+      const ctx = canvas.getContext("2d");
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      const layers = [];
+      for (let value = -500; value <= 500; value += 100) {
+        layers.push(lineLayer([[value, -500, 0], [value, 500, 0]], cam, "#e3e8ee", 1, false));
+        layers.push(lineLayer([[-500, value, 0], [500, value, 0]], cam, "#e3e8ee", 1, false));
+      }
+      layers.push(lineLayer([[0, 0, 0], [120, 0, 0]], cam, "#d61f1f", 2, false));
+      layers.push(lineLayer([[0, 0, 0], [0, 120, 0]], cam, "#148a3c", 2, false));
+      layers.push(lineLayer([[0, 0, 0], [0, 0, 120]], cam, "#2457d6", 2, false));
+      const active = pose.active_index;
+      for (const segment of pose.path_mm || []) {
+        if (segment.index === active) continue;
+        const done = active !== null && active !== undefined && segment.index < active;
+        layers.push(lineLayer(segment.samples, cam, "#9aa8b8", 2, !done));
+      }
+      layers.push(lineLayer(pose.passed_mm, cam, "#2457d6", 2.5, false));
+      layers.push(lineLayer(pose.ahead_mm, cam, "#2457d6", 2.5, true));
+      (pose.figures_mm || []).forEach((figure, index) => {
+        const chosen = index === selected;
+        layers.push(lineLayer(figure, cam, chosen ? "#8a7340" : "#c5cdd6", chosen ? 2 : 1.5, false, 4000));
+        const tip = figure[figure.length - 1];
+        if (tip) layers.push(dotLayer(tip, cam, "#148a3c", 5, String(index + 1), 4000));
+      });
+      layers.push(lineLayer(pose.links_mm, cam, "#1c2430", 3, false));
+      for (const point of pose.links_mm || []) layers.push(dotLayer(point, cam, "#2457d6", 4, ""));
+      if (!(pose.figures_mm || []).length) {
+        (pose.marks_mm || []).forEach((point, index) => layers.push(dotLayer(point, cam, "#148a3c", 5, String(index + 1))));
+      }
+      if (pose.tcp_mm) layers.push(dotLayer(pose.tcp_mm, cam, "#d61f1f", 6, ""));
+      layers.filter(Boolean).sort((left, right) => right.depth - left.depth).forEach((layer) => layer.draw(ctx));
+    }
+
+    function lineLayer(points, cam, color, width, dashed, bias) {
+      const spots = (points || []).map((point) => project(point, cam)).filter(Boolean);
+      if (spots.length < 2) return null;
+      const depth = spots.reduce((sum, spot) => sum + spot.z, 0) / spots.length + (bias || 0);
+      return {depth, draw(ctx) {
+        ctx.beginPath();
+        spots.forEach((spot, index) => { if (index === 0) ctx.moveTo(spot.x, spot.y); else ctx.lineTo(spot.x, spot.y); });
+        ctx.setLineDash(dashed ? [6, 5] : []);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }};
+    }
+
+    function dotLayer(point, cam, color, radius, label, bias) {
+      const spot = project(point, cam);
+      if (!spot) return null;
+      return {depth: spot.z + (bias || 0), draw(ctx) {
+        ctx.beginPath();
+        ctx.fillStyle = color;
+        ctx.arc(spot.x, spot.y, radius, 0, Math.PI * 2);
+        ctx.fill();
+        if (!label) return;
+        ctx.fillStyle = "#1c2430";
+        ctx.font = "12px system-ui, sans-serif";
+        ctx.fillText(label, spot.x + 7, spot.y - 7);
+      }};
+    }
+
+    async function poll() {
+      if (!live) return;
+      try {
+        const response = await fetch("/program/pose", {cache: "no-store"});
+        if (response.ok) paint(await response.json());
+      } catch (error) {
+        lead.textContent = "Нет ответа сервера.";
+      }
+      if (live) window.setTimeout(poll, moving ? 100 : 1000);
+    }
+
+    nameInput.addEventListener("input", () => { draft.points[selected].name = nameInput.value; markDirty(); });
+    speedDeg.addEventListener("input", () => { draft.speed_deg_s = Number(speedDeg.value); markDirty(); });
+    speedMm.addEventListener("input", () => { draft.speed_mm_s = Number(speedMm.value); markDirty(); });
+    viaInput.addEventListener("change", () => { draft.points[selected].via = viaInput.value; markDirty(); });
+    returnVia.addEventListener("change", () => { draft.return_via = returnVia.value || null; markDirty(); });
+    document.querySelector("#add").addEventListener("click", () => {
+      const source = draft.points[selected];
+      draft.points.splice(selected + 1, 0, {
+        id: "p" + Math.random().toString(36).slice(2, 8),
+        name: "Точка " + (draft.points.length + 1),
+        deg: source.deg.slice(),
+        via: "joints",
+      });
+      selected += 1;
+      markDirty();
+      render();
+    });
+    document.querySelector("#remove").addEventListener("click", () => {
+      if (draft.points.length < 2) return;
+      draft.points.splice(selected, 1);
+      if (selected >= draft.points.length) selected = draft.points.length - 1;
+      delete draft.points[0].via;
+      markDirty();
+      render();
+    });
+    document.querySelector("#save").addEventListener("click", save);
+    document.querySelector("#run").addEventListener("click", () => command("/program/run"));
+    document.querySelector("#step").addEventListener("click", () => command("/program/step"));
+    document.querySelector("#stop").addEventListener("click", () => command("/program/stop"));
+    document.querySelector("#open").addEventListener("click", () => document.querySelector("#file").click());
+    document.querySelector("#file").addEventListener("change", async (event) => {
+      const file = event.target.files[0];
+      event.target.value = "";
+      if (!file) return;
+      const response = await fetch("/program/document/file", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: await file.text(),
+      });
+      if (!response.ok) { await readError(response); return; }
+      draft = await response.json();
+      selected = 0;
+      dirty = false;
+      note.textContent = "";
+      render();
+    });
+
+    function renderBoards(data) {
+      const connected = data.board_connected;
+      const ip = data.board_ipv4 || "—";
+      boardLead.textContent = connected ? "Плата подключена, " + ip + "." : "Плата не подключена.";
+      const boards = data.boards || [];
+      boardsBox.replaceChildren();
+      if (!boards.length) {
+        boardsBox.textContent = "Плат пока нет.";
+        return;
+      }
+      for (const item of boards) {
+        const row = document.createElement("div");
+        row.className = "board-row";
+        const label = document.createElement("span");
+        label.textContent = item.id + " · " + item.ipv4 + (item.connected ? " · TCP" : "");
+        const ask = document.createElement("button");
+        ask.type = "button";
+        ask.className = "quiet";
+        ask.textContent = "Запросить код";
+        ask.disabled = !can("board");
+        ask.addEventListener("click", () => beginPair(item.id, "connect"));
+        const reset = document.createElement("button");
+        reset.type = "button";
+        reset.className = "quiet";
+        reset.textContent = "Сбросить номер";
+        reset.disabled = !can("board");
+        reset.addEventListener("click", () => beginPair(item.id, "reset"));
+        row.append(label, ask, reset);
+        boardsBox.append(row);
+      }
+    }
+
+    async function beginPair(id, action) {
+      pairId = id;
+      pairAction = action;
+      pairConfirm.textContent = action === "reset" ? "Подтвердить сброс" : "Подключить";
+      pairNote.textContent = "Запрос отправлен.";
+      const response = await fetch("/color/pair", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({id: id, action: action}),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) { explain(data); return; }
+      if (data.result !== "ready") {
+        pairNote.textContent = "Плата не показала код.";
+        return;
+      }
+      pairNote.textContent = "Код на экране платы. Введите его здесь.";
+      pairCode.focus();
+    }
+
+    async function submitPair() {
+      if (!pairId) {
+        pairNote.textContent = "Сначала выберите плату.";
+        return;
+      }
+      const response = await fetch("/color/unlock", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({id: pairId, code: pairCode.value.trim()}),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) { explain(data); return; }
+      if (data.result === "ok") pairNote.textContent = "Код подошёл. Плата открывает соединение.";
+      else if (data.result === "reset") pairNote.textContent = "Номер сброшен. В списке появится новый.";
+      else if (data.result === "deny") pairNote.textContent = "Код не подошёл. На экране платы новый код.";
+      else if (data.result === "missing") pairNote.textContent = "Плата пропала из списка.";
+      else pairNote.textContent = "Сначала запросите код.";
+      if (data.result === "ok" || data.result === "reset" || data.result === "deny") pairCode.value = "";
+    }
+
+    async function openApp() {
+      if (!draft) {
+        const response = await fetch("/program/document", {cache: "no-store"});
+        if (!response.ok) return;
+        draft = await response.json();
+        render();
+      }
+      if (live) return;
+      live = true;
+      refreshBoards();
+      boardTimer = window.setInterval(() => { if (live) refreshBoards(); }, 1000);
+      poll();
+    }
+
+    function closeApp() {
+      live = false;
+      window.clearInterval(boardTimer);
+    }
+
+    async function refreshSession() {
+      const response = await fetch("/session", {cache: "no-store"});
+      const data = await response.json();
+      const user = data.user;
+      rights = user ? user.rights : [];
+      loginBox.hidden = Boolean(user);
+      app.hidden = !user;
+      who.hidden = !user;
+      if (!user) {
+        closeApp();
+        return;
+      }
+      whoLine.textContent = user.name + " · " + user.title + ".";
+      loginNote.textContent = "";
+      await openApp();
+    }
+
+    async function refreshBoards() {
+      try {
+        const response = await fetch("/color/status", {cache: "no-store"});
+        renderBoards(await response.json());
+      } catch (error) {
+        boardLead.textContent = "Список плат не пришёл.";
+      }
+    }
+
+    document.querySelector("#enter").addEventListener("click", async () => {
+      const response = await fetch("/session/login", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+          login: document.querySelector("#login").value.trim(),
+          password: document.querySelector("#password").value,
+        }),
+      });
+      if (!response.ok) { await readError(response); return; }
+      document.querySelector("#password").value = "";
+      note.textContent = "";
+      await refreshSession();
+    });
+    document.querySelector("#leave").addEventListener("click", async () => {
+      await fetch("/session/logout", {method: "POST"});
+      await refreshSession();
+    });
+    pairConfirm.addEventListener("click", submitPair);
+    document.querySelector("#view-reset").addEventListener("click", () => {
+      view.azimuth = 40 * Math.PI / 180;
+      view.elevation = 28 * Math.PI / 180;
+      view.ready = false;
+      if (lastPose) paint(lastPose);
+    });
+    canvas.addEventListener("pointerdown", (event) => {
+      drag = {x: event.clientX, y: event.clientY, azimuth: view.azimuth, elevation: view.elevation};
+      canvas.setPointerCapture(event.pointerId);
+    });
+    canvas.addEventListener("pointermove", (event) => {
+      if (!drag) return;
+      view.azimuth = drag.azimuth - (event.clientX - drag.x) * 0.008;
+      const elevation = drag.elevation + (drag.y - event.clientY) * 0.008;
+      view.elevation = Math.min(80 * Math.PI / 180, Math.max(8 * Math.PI / 180, elevation));
+      if (lastPose) paint(lastPose);
+    });
+    canvas.addEventListener("pointerup", () => { drag = null; });
+    canvas.addEventListener("pointercancel", () => { drag = null; });
+    canvas.addEventListener("wheel", (event) => {
+      event.preventDefault();
+      const factor = event.deltaY > 0 ? 1.08 : 0.92;
+      view.distance = Math.min(2500, Math.max(200, view.distance * factor));
+      if (lastPose) paint(lastPose);
+    }, {passive: false});
+
+    refreshSession();
+  </script>
+</body>
+</html>

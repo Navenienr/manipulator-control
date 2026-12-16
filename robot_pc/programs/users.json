@@ -1,0 +1,28 @@
+{
+  "users": [
+    {
+      "login": "operator",
+      "name": "Оператор",
+      "group": "operator",
+      "password_sha256": "06e55b633481f7bb072957eabcf110c972e86691c3cfedabe088024bffe42f23"
+    },
+    {
+      "login": "technician",
+      "name": "Техник",
+      "group": "technician",
+      "password_sha256": "29ba9d9cef5a66461116a24938bb9307e005c35aa1bb909f16aa5e85bd767480"
+    },
+    {
+      "login": "foreman",
+      "name": "Мастер участка",
+      "group": "cell_foreman",
+      "password_sha256": "c6de3c105315372cbbc427cb3a96544cb9edc0f91b557deccfe10442fad08854"
+    },
+    {
+      "login": "viewer",
+      "name": "Наблюдатель",
+      "group": "viewer",
+      "password_sha256": "d35ca5051b82ffc326a3b0b6574a9a3161dee16b9478a199ee39cd803ce5b799"
+    }
+  ]
+}

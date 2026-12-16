@@ -4,9 +4,9 @@
 
 ## Текущий этап
 
-Этап **1** в [stages.md](stages.md): пульт точек на компьютере руки. Файла точек и анимации ещё нет.
+Этап **1** в [stages.md](stages.md) закрыт: пульт точек. Страница программы — `/`. Прежний экран плат — `/color`. Цвет светодиода — `/color/lamp`.
 
-Пока приёмка этапа 1 не закрыта, не писать движение в буфер звеньев и не разворачивать серверы головы, архива, SCADA и участка. Супервизор пуст: `robot_pc/src/robot_pc/link/supervisor.py`.
+Дальше этап **2**: модель полиномов и общего отхода. Пока её приёмка не закрыта, прошивку звеньев не писать и не разворачивать серверы головы, архива, SCADA и участка. Кадр `ARMF` не писать: защита канала — этап 10, в конце. Супервизор пуст: `robot_pc/src/robot_pc/link/supervisor.py`.
 
 ## Уровни
 
@@ -42,13 +42,15 @@
 | --- | --- |
 | Цвет W5500 | `robot_pc/src/robot_pc/link/color.py`, `color_hub.py`, `api/routes/color.py`, `web/color.html`, `controller/w5500_evb_pico/main.py`, `config.py`. Тест: `robot_pc/tests/test_color.py` |
 | Поиск ESP32 | `link/discovery.py`, `listener.py`, `registry.py`, `interfaces.py`, `beacon.py`, `state.py`, `contracts/discovery.py`, `api/routes/discovery.py`. Тест: `tests/test_discovery.py` |
+| Программа точек | `program/`, `api/routes/program.py`, `web/program.html`, `programs/demo.json`. Тесты: `tests/test_program_*.py` |
 | Мигание с пульта | `link/blink.py`, `api/routes/panel.py`, `web/index.html`. Тест: `tests/test_panel.py` |
 | Команды пульта | `api/routes/console.py`, `contracts/commands.py` |
 | Зрение | `vision/`, наружу только `contracts/targets.py`. В буфер звеньев кадр не пишется |
 | Полиномы и отход | Пока не писать. Позже: `link/supervisor.py`, `controller/esp32/include/joint_buffer.h`, `retreat.h` |
+| Защита канала | Пока не писать. Этап 10 в `docs/stages.md`, кадр `ARMF` в `docs/architecture.md` |
 | Учёт, архив, SCADA, участок | `head/`, `historian/`, `scada/`, `cell/`, контракты в `messages/` |
 
-Маршруты пульта: `/`, `/status`, `/blink`, `/health`, `/controllers`, `/console/commands`, `/video/live`, `/color`, `/color/status`, `/color/pair`, `/color/unlock`, `/color/set`.
+Маршруты пульта: `/`, `/session`, `/session/login`, `/session/logout`, `/program`, `/program/document`, `/program/document/file`, `/program/pose`, `/program/run`, `/program/step`, `/program/stop`, `/status`, `/blink`, `/health`, `/controllers`, `/console/commands`, `/video/live`, `/color`, `/color/lamp`, `/color/status`, `/color/pair`, `/color/unlock`, `/color/set`.
 
 Браузер ходит только в пульт. Плату вызывает процесс связи или `ColorHub`.
 
