@@ -71,6 +71,9 @@ def test_preview_shows_the_new_pose_and_fault_keeps_the_file(tmp_path, monkeypat
         _until(server)
         page = urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=2).read().decode()
         assert 'id="tab-view"' in page and 'id="pane-view"' in page
+        edit, view = page.split('id="pane-edit"', 1)[1].split('id="pane-view"', 1)
+        assert "состояние всей руки" in edit and 'id="add"' not in edit and 'id="run"' not in edit
+        assert 'id="add"' in view and 'id="view"' in view and 'id="run"' in view
         assert "/program/preview" in page and "/program/fault" in page
         assert "Проверочная ошибка" in page
         operator = _login(port)

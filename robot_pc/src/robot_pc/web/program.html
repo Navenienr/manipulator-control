@@ -13,7 +13,7 @@
     .back { margin: 0 0 18px; }
     a { color: #2457d6; }
     .workspace { display: grid; grid-template-columns: minmax(180px, 220px) minmax(240px, 300px) minmax(280px, 1fr); gap: 16px; align-items: start; }
-    #pane-edit .workspace { grid-template-columns: minmax(180px, 260px) minmax(280px, 1fr); }
+    #pane-view .workspace { grid-template-columns: minmax(180px, 220px) minmax(240px, 300px) minmax(320px, 1fr); }
     section { background: #fff; border: 1px solid #d9e0e8; border-radius: 12px; padding: 16px 18px; }
     h2 { font-size: 1rem; margin: 0 0 12px; }
     ol.points { list-style: none; margin: 0 0 12px; padding: 0; }
@@ -77,10 +77,16 @@
       <p class="lead" id="pair-note"></p>
     </section>
     <div class="tabs">
-      <button type="button" id="tab-edit" class="quiet selected">Правка</button>
+      <button type="button" id="tab-edit" class="quiet selected">Состояние</button>
       <button type="button" id="tab-view" class="quiet">Предпросмотр</button>
     </div>
     <div id="pane-edit">
+      <section>
+        <h2>Манипулятор</h2>
+        <p class="lead">Здесь будет состояние всей руки. Точки и их предпросмотр — на соседней вкладке.</p>
+      </section>
+    </div>
+    <div id="pane-view" hidden>
     <div class="workspace">
       <section>
         <h2>Точки</h2>
@@ -112,6 +118,12 @@
           </select>
         </label>
       </section>
+      <section>
+        <h2>Рука</h2>
+        <canvas id="view" width="640" height="360"></canvas>
+        <button type="button" id="view-reset" class="quiet">Как сначала</button>
+        <p class="readout" id="readout"></p>
+      </section>
     </div>
     <div class="bar">
       <button type="button" id="save">Сохранить</button>
@@ -123,14 +135,6 @@
       <button type="button" id="stop" class="quiet">Стоп</button>
       <button type="button" id="fault" class="quiet">Проверка ошибки</button>
     </div>
-    </div>
-    <div id="pane-view" hidden>
-      <section>
-        <h2>Рука</h2>
-        <canvas id="view" width="640" height="360"></canvas>
-        <button type="button" id="view-reset" class="quiet">Как сначала</button>
-        <p class="readout" id="readout"></p>
-      </section>
     </div>
     <p class="note" id="note"></p>
     </div>
