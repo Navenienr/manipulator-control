@@ -48,7 +48,7 @@
 | Защита канала | Пока не писать. Этап 10 в `docs/stages.md`, кадр `ARMF` в `docs/architecture.md` |
 | Учёт, архив, SCADA, участок | `head/`, `historian/`, `scada/`, `cell/`, контракты в `messages/` |
 
-Маршруты пульта: `/`, `/session`, `/session/login`, `/session/logout`, `/program`, `/program/document`, `/program/document/file`, `/program/pose`, `/program/run`, `/program/step`, `/program/stop`, `/status`, `/blink`, `/health`, `/controllers`, `/console/commands`, `/video/live`, `/color`, `/color/lamp`, `/color/status`, `/color/pair`, `/color/unlock`, `/color/set`.
+Маршруты пульта: `/`, `/session`, `/session/login`, `/session/logout`, `/program`, `/program/document`, `/program/document/file`, `/program/pose`, `/program/preview`, `/program/fault`, `/program/run`, `/program/step`, `/program/stop`, `/status`, `/blink`, `/health`, `/controllers`, `/console/commands`, `/video/live`, `/color`, `/color/lamp`, `/color/status`, `/color/pair`, `/color/unlock`, `/color/set`.
 
 Браузер ходит только в пульт. Плату вызывает процесс связи или `ColorHub`.
 

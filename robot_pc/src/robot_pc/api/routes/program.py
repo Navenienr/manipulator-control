@@ -6,6 +6,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 from robot_pc.program.access import deny, require_login
+from robot_pc.program.geometry import links_mm, tcp_mm
 from robot_pc.program.player import ProgramSession
 
 router = APIRouter(tags=["program"])
@@ -99,6 +100,32 @@ async def stop_program(request: Request):
     if denied is not None:
         return denied
     return session_of(request).stop()
+
+
+@router.post("/program/preview")
+async def preview_pose(payload: dict, request: Request):
+    denied = require_login(request)
+    if denied is not None:
+        return denied
+    deg = payload.get("deg") if isinstance(payload, dict) else None
+    if not isinstance(deg, list) or len(deg) != 6:
+        return JSONResponse(status_code=422, content={"detail": "bad_pose"})
+    try:
+        angles = tuple(float(value) for value in deg)
+    except (TypeError, ValueError):
+        return JSONResponse(status_code=422, content={"detail": "bad_pose"})
+    if not all(abs(value) <= 360 for value in angles):
+        return JSONResponse(status_code=422, content={"detail": "bad_pose"})
+    links = [[float(item) for item in point] for point in links_mm(angles)]
+    return {"deg": list(angles), "links_mm": links, "tcp_mm": [float(item) for item in tcp_mm(angles)]}
+
+
+@router.post("/program/fault")
+async def test_fault(request: Request):
+    denied = deny(request, "program")
+    if denied is not None:
+        return denied
+    return JSONResponse(status_code=422, content={"detail": "test_fault"})
 
 
 @router.get("/program/pose")
