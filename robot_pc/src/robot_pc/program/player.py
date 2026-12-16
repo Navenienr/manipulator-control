@@ -62,6 +62,40 @@ def motion_problem(document: Document) -> tuple[str, int] | None:
     return None
 
 
+def describe(document: Document, point_index: int = 0, cursor: float | None = None) -> dict:
+    """Поза черновика, время прихода в точку и место на ползунке. Файл не пишет."""
+
+    plan = build_plan(document)
+    problem = motion_problem(document)
+    point_index = max(0, min(int(point_index), len(document.points) - 1))
+    point = document.points[point_index]
+    arrival = plan[point_index - 1].duration if point_index > 0 else 0.0
+    deg = [float(angle) for angle in point.deg]
+    shown = point_index
+    if cursor is not None and plan:
+        total = sum(segment.duration for segment in plan) or 1.0
+        target = min(1.0, max(0.0, float(cursor))) * total
+        spent = 0.0
+        for index, segment in enumerate(plan):
+            if spent + segment.duration >= target - 1e-9 or index == len(plan) - 1:
+                local = 0.0 if segment.duration <= 1e-12 else (target - spent) / segment.duration
+                deg = segment.sample(min(1.0, max(0.0, local)))
+                shown = index if local < 1 else min(index + 1, len(document.points) - 1)
+                break
+            spent += segment.duration
+    links = [[float(item) for item in point] for point in links_mm(deg)]
+    return {
+        "detail": None if problem is None else problem[0],
+        "segment": None if problem is None else problem[1],
+        "point_index": shown,
+        "duration_s": float(arrival),
+        "total_s": float(sum(segment.duration for segment in plan)),
+        "tcp_mm": [float(item) for item in tcp_mm(deg)],
+        "deg": [float(angle) for angle in deg],
+        "links_mm": links,
+    }
+
+
 class Player:
     def __init__(self, document: Document):
         self.reset(document)

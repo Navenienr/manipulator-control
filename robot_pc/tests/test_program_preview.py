@@ -74,8 +74,9 @@ def test_preview_shows_the_new_pose_and_fault_keeps_the_file(tmp_path, monkeypat
         edit, view = page.split('id="pane-edit"', 1)[1].split('id="pane-view"', 1)
         assert "состояние всей руки" in edit and 'id="add"' not in edit and 'id="run"' not in edit
         assert 'id="add"' in view and 'id="view"' in view and 'id="run"' in view
-        assert "/program/preview" in page and "/program/fault" in page
+        assert "/program/inspect" in page and "/program/fault" in page
         assert "Проверочная ошибка" in page
+        assert 'id="scrub"' in page and "robot_pc_program_draft" in page
         assert "Левая кнопка крутит вид, правая сдвигает его." in page
         assert "event.button === 2" in page
         assert "selected = index; render(); showDraft();" in page
@@ -85,6 +86,13 @@ def test_preview_shows_the_new_pose_and_fault_keeps_the_file(tmp_path, monkeypat
         assert code == 200
         assert len(pose["links_mm"]) == 7
         assert pose["tcp_mm"] == pose["links_mm"][-1]
+        stored = json.loads(store.read_bytes().decode())
+        stored["point"] = 1
+        code, report = _post(port, "/program/inspect", stored, operator)
+        assert code == 200
+        assert report["duration_s"] > 0
+        assert len(report["tcp_mm"]) == 3
+        assert store.read_bytes() == original
         assert _post(port, "/program/preview", {"deg": [1, 2]}, operator)[0] == 422
         assert _post(port, "/program/fault", {}, viewer)[0] == 403
         code, body = _post(port, "/program/fault", {}, operator)

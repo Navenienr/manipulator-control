@@ -123,6 +123,11 @@
         <canvas id="view" width="640" height="360"></canvas>
         <button type="button" id="view-reset" class="quiet">Как сначала</button>
         <p class="readout" id="readout"></p>
+        <p class="lead" id="tcp">Схват, мм: —</p>
+        <p class="lead" id="segment-time">Переход: —</p>
+        <label>Место в программе
+          <input id="scrub" type="range" min="0" max="1000" value="0" step="1">
+        </label>
         <p class="lead">Левая кнопка крутит вид, правая сдвигает его.</p>
       </section>
     </div>
@@ -153,6 +158,10 @@
     const returnVia = document.querySelector("#return-via");
     const canvas = document.querySelector("#view");
     const readout = document.querySelector("#readout");
+    const tcpLine = document.querySelector("#tcp");
+    const timeLine = document.querySelector("#segment-time");
+    const scrub = document.querySelector("#scrub");
+    const DRAFT_KEY = "robot_pc_program_draft";
     const states = {idle: "ожидание", running: "пуск", stepping: "шаг", holding: "удержание", stopped: "стоп"};
     const errors = {
       too_few_points: "Нужны хотя бы две точки.",
@@ -226,6 +235,24 @@
         button.className = "point" + (index === selected ? " selected" : "");
         button.textContent = (index + 1) + ". " + point.name;
         button.addEventListener("click", () => { selected = index; render(); showDraft(); });
+        item.draggable = true;
+        item.addEventListener("dragstart", (event) => {
+          event.dataTransfer.setData("text/plain", String(index));
+          event.dataTransfer.effectAllowed = "move";
+        });
+        item.addEventListener("dragover", (event) => event.preventDefault());
+        item.addEventListener("drop", (event) => {
+          event.preventDefault();
+          const from = Number(event.dataTransfer.getData("text/plain"));
+          if (!Number.isInteger(from) || from === index) return;
+          const [moved] = draft.points.splice(from, 1);
+          draft.points.splice(index, 0, moved);
+          selected = index;
+          delete draft.points[0].via;
+          markDirty();
+          render();
+          showDraft();
+        });
         item.append(button);
         list.append(item);
       });
@@ -259,6 +286,7 @@
 
     function markDirty() {
       dirty = true;
+      localStorage.setItem(DRAFT_KEY, JSON.stringify(body()));
       applyLock();
     }
 
@@ -307,6 +335,7 @@
       draft = await response.json();
       dirty = false;
       previewing = false;
+      localStorage.removeItem(DRAFT_KEY);
       note.textContent = "";
       if (selected >= draft.points.length) selected = draft.points.length - 1;
       render();
@@ -485,25 +514,41 @@
       else if (lastPose) paint(lastPose);
     }
 
-    async function showDraft() {
+    async function showDraft(cursor) {
       if (!draft) return;
       const token = ++previewToken;
-      const point = draft.points[selected];
-      const response = await fetch("/program/preview", {
+      const payload = body();
+      payload.point = selected;
+      if (cursor !== undefined) payload.cursor = cursor;
+      const response = await fetch("/program/inspect", {
         method: "POST",
         headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({deg: point.deg.map(Number)}),
+        body: JSON.stringify(payload),
       });
       if (token !== previewToken) return;
       if (!response.ok) { await readError(response); return; }
       const pose = await response.json();
       if (token !== previewToken) return;
-      pose.state = "idle";
-      pose.point_index = selected;
+      pose.state = cursor === undefined ? "idle" : "scrub";
       pose.returning = false;
       previewing = true;
       paint(pose);
-      lead.textContent = "Точка " + (selected + 1) + ", " + point.name + ". Поза этой точки.";
+      const place = (pose.tcp_mm || []).map((value) => Number(value).toFixed(0)).join(" ");
+      tcpLine.textContent = "Схват, мм: " + place;
+      timeLine.textContent = selected === 0 && cursor === undefined
+        ? "Начало программы."
+        : "Переход сюда: " + Number(pose.duration_s || 0).toFixed(1) + " с. Вся программа: " + Number(pose.total_s || 0).toFixed(1) + " с.";
+      if (pose.detail) {
+        explain(pose);
+        note.dataset.kind = "pose";
+      } else if (note.dataset.kind === "pose") {
+        note.textContent = "";
+        delete note.dataset.kind;
+      }
+      const point = draft.points[Math.min(selected, draft.points.length - 1)];
+      lead.textContent = cursor === undefined
+        ? "Точка " + (selected + 1) + ", " + point.name + ". Поза этой точки."
+        : "Место в программе, " + Math.round(cursor * 100) + "%.";
     }
 
     nameInput.addEventListener("input", () => { draft.points[selected].name = nameInput.value; markDirty(); });
@@ -632,6 +677,19 @@
         const response = await fetch("/program/document", {cache: "no-store"});
         if (!response.ok) return;
         draft = await response.json();
+        const stored = localStorage.getItem(DRAFT_KEY);
+        if (stored) {
+          try {
+            const restored = JSON.parse(stored);
+            if (JSON.stringify(restored) !== JSON.stringify(draft)) {
+              draft = restored;
+              dirty = true;
+              note.textContent = "Восстановлен несохранённый черновик.";
+            }
+          } catch (error) {
+            localStorage.removeItem(DRAFT_KEY);
+          }
+        }
         render();
       }
       if (live) return;
@@ -690,6 +748,18 @@
       await fetch("/session/logout", {method: "POST"});
       await refreshSession();
     });
+    jointsBox.addEventListener("keydown", (event) => {
+      if (event.target.tagName !== "INPUT") return;
+      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+      event.preventDefault();
+      const input = event.target;
+      const delta = (event.shiftKey ? 1 : 0.1) * (event.key === "ArrowUp" ? 1 : -1);
+      const next = Math.round((Number(input.value) + delta) * 10) / 10;
+      const clamped = Math.min(Number(input.max), Math.max(Number(input.min), next));
+      input.value = String(clamped);
+      input.dispatchEvent(new Event("input", {bubbles: true}));
+    });
+    scrub.addEventListener("input", () => showDraft(Number(scrub.value) / 1000));
     document.querySelector("#tab-edit").addEventListener("click", () => showTab("edit"));
     document.querySelector("#tab-view").addEventListener("click", () => showTab("view"));
     pairConfirm.addEventListener("click", submitPair);

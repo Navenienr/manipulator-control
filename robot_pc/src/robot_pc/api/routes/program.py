@@ -6,8 +6,9 @@ from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 from robot_pc.program.access import deny, require_login
+from robot_pc.program.document import DocumentError, parse
 from robot_pc.program.geometry import links_mm, tcp_mm
-from robot_pc.program.player import ProgramSession
+from robot_pc.program.player import ProgramSession, describe
 
 router = APIRouter(tags=["program"])
 _PAGE = Path(__file__).resolve().parents[2] / "web" / "program.html"
@@ -100,6 +101,33 @@ async def stop_program(request: Request):
     if denied is not None:
         return denied
     return session_of(request).stop()
+
+
+@router.post("/program/inspect")
+async def inspect_program(payload: dict, request: Request):
+    denied = require_login(request)
+    if denied is not None:
+        return denied
+    if not isinstance(payload, dict):
+        return JSONResponse(status_code=422, content={"detail": "invalid_document", "fields": ["document"]})
+    body = {key: value for key, value in payload.items() if key not in ("point", "cursor")}
+    try:
+        document = parse(body)
+    except DocumentError as exc:
+        return JSONResponse(status_code=422, content={"detail": "invalid_document", "fields": exc.fields})
+    point = payload.get("point", 0)
+    cursor = payload.get("cursor")
+    try:
+        point_index = int(point)
+    except (TypeError, ValueError):
+        point_index = 0
+    fraction = None
+    if cursor is not None:
+        try:
+            fraction = float(cursor)
+        except (TypeError, ValueError):
+            return JSONResponse(status_code=422, content={"detail": "bad_pose"})
+    return describe(document, point_index, fraction)
 
 
 @router.post("/program/preview")

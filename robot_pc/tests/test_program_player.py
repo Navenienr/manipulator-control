@@ -4,7 +4,7 @@ from copy import deepcopy
 import pytest
 
 from robot_pc.program.document import Document, parse
-from robot_pc.program.player import Player, ProgramSession
+from robot_pc.program.player import Player, ProgramSession, describe
 from robot_pc.program.store import ProgramStore, demo_file
 
 
@@ -198,3 +198,26 @@ def _offset(point, start, end, span: float) -> float:
 def _bow(points) -> float:
     span = _chord(points[0], points[-1])
     return max(_offset(point, points[0], points[-1], span) for point in points[1:-1])
+
+
+def test_describe_reports_arrival_time_and_a_midpoint(tmp_path):
+    session = ProgramSession(ProgramStore(tmp_path / "arm-program.json"))
+    document = session.player.document
+    home = describe(document, 0)
+    assert home["duration_s"] == 0
+    assert len(home["tcp_mm"]) == 3
+    side = describe(document, 1)
+    assert side["duration_s"] > 0
+    assert side["total_s"] >= side["duration_s"]
+    middle = describe(document, 1, 0.5)
+    assert middle["deg"] != pytest.approx(list(document.points[0].deg))
+    payload = deepcopy(session.document())
+    payload["points"] = [
+        {"id": "a", "name": "А", "deg": [0, -20, 40, 0, 40, 0]},
+        {"id": "b", "name": "Б", "deg": [170, -40, 70, 0, 50, 0], "via": "line"},
+    ]
+    broken = parse(payload)
+    report = describe(broken, 1)
+    assert report["detail"] == "unreachable"
+    assert report["segment"] == 0
+    assert session.file_bytes() == session.store.read_bytes()
